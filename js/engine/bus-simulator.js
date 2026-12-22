@@ -322,24 +322,30 @@ window.BusSimulator = (() => {
     const stopId = route.directions[dir].stops[stopIndex];
     const stopObj = stops[stopId];
 
-    // 1. 若已啟用官方 TDX 即時模式且有此站資料
-    if (state.dataMode === 'tdx' && state.tdxConfig.enabled && stopObj) {
-      const key = `${route.number}|${dir}|${normalizeStopName(stopObj.name)}`;
-      const tdx = state.tdxEtaMap[key];
-      if (tdx) {
-        const matchingBus =
-          state.buses.find((b) => b.routeId === routeId && b.plate === tdx.plate) ||
-          state.buses.find((b) => b.routeId === routeId && b.dir === dir) ||
-          null;
+    // 1. 若已啟用官方 TDX 即時模式（絕不掉回下方模擬倒數 27 分）
+    if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
+      const key = stopObj ? `${route.number}|${dir}|${normalizeStopName(stopObj.name)}` : '';
+      const tdx = key ? state.tdxEtaMap[key] : null;
+      const matchingBus =
+        (tdx && state.buses.find((b) => b.routeId === routeId && b.plate === tdx.plate)) ||
+        state.buses.find((b) => b.routeId === routeId && b.dir === dir) ||
+        null;
 
+      if (tdx) {
         if (tdx.stopStatus === 3) {
           return { minutes: 999, statusText: '末班駛離', badgeKind: 'due', isArriving: false, isAtStop: false, bus: matchingBus };
         }
-        if (tdx.stopStatus === 1 || tdx.stopStatus === 4) {
-          return { minutes: 999, statusText: '未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: matchingBus };
+        if (tdx.stopStatus === 4) {
+          return { minutes: 999, statusText: '今日未營運', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: matchingBus };
         }
         if (tdx.stopStatus === 2) {
-          return { minutes: 999, statusText: '交管不停靠', badgeKind: 'due', isArriving: false, isAtStop: false, bus: matchingBus };
+          return { minutes: 999, statusText: '交管不停', badgeKind: 'due', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+        if (tdx.stopStatus === 1) {
+          if (tdx.nextBusTime) {
+            return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: matchingBus };
+          }
+          return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: matchingBus };
         }
         if (typeof tdx.estimateSec === 'number') {
           const mins = Math.round(tdx.estimateSec / 60);
@@ -354,7 +360,24 @@ window.BusSimulator = (() => {
         if (tdx.nextBusTime) {
           return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: matchingBus };
         }
+        return { minutes: 999, statusText: '暫無資料', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: matchingBus };
       }
+
+      // 該站無對應 TDX 預估資料時，檢查同路線同方向是否已全面末班駛離，絕不使用模擬分鐘數硬填
+      const dirPrefix = `${route.number}|${dir}|`;
+      const dirEntries = Object.entries(state.tdxEtaMap)
+        .filter(([k]) => k.startsWith(dirPrefix))
+        .map(([, v]) => v);
+      const allEnded =
+        dirEntries.length > 0 && dirEntries.every((v) => v.stopStatus === 3);
+      return {
+        minutes: 999,
+        statusText: allEnded ? '末班駛離' : '暫無資料',
+        badgeKind: allEnded ? 'due' : 'no_service',
+        isArriving: false,
+        isAtStop: false,
+        bus: matchingBus
+      };
     }
 
     // 2. 真實時刻表即時演算模式（對齊屏東縣官方動態網 ebus.pthg.gov.tw 規則）

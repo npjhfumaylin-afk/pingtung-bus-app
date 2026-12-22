@@ -19,6 +19,7 @@ const INTERCITY_POPULAR = ['8201', '8202', '8203', '8208', '8227', '8239', '9117
 const LIVE_CACHE_TTL_MS = 20_000;
 const ROUTES_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STOPS_CACHE_TTL_MS = 60 * 60 * 1000;
+const SHAPE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 let cachedToken = null;
 let cachedTokenClientId = '';
@@ -29,6 +30,7 @@ let cachedLiveAllExpMs = 0;
 let cachedRoutes = null;
 let cachedRoutesExpMs = 0;
 const cachedRouteStops = new Map();
+const cachedRouteShapes = new Map();
 const cachedRouteLive = new Map();
 
 const CORS_HEADERS = {
@@ -348,6 +350,68 @@ export default {
       } catch (err) {
         return jsonResponse({ ok: false, configured: true, error: err.message }, 502);
       }
+    }
+
+    // 3b. 按需取得任一路線真實道路軌跡 Geometry（WKT，長快取 24 小時省 TDX 額度）
+    if (url.pathname === '/api/tdx/route-shape' && request.method === 'GET') {
+      if (!hasEnvKeys) {
+        return jsonResponse({ ok: false, configured: false, shapes: [] }, 200);
+      }
+      const routeName = String(url.searchParams.get('route') || '').trim();
+      const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
+      const dirParam = url.searchParams.get('dir');
+      if (!routeName) {
+        return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
+      }
+
+      const cacheKey = `${type}:${routeName}`;
+      const now = Date.now();
+      let allShapes = null;
+      const hit = cachedRouteShapes.get(cacheKey);
+      if (hit && now < hit.expMs) {
+        allShapes = hit.shapes;
+      } else {
+        try {
+          const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+          const endpoint =
+            type === 'InterCity'
+              ? `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/InterCity?$filter=${filter}&$format=JSON`
+              : `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+          const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+            { key: 'shapes', url: endpoint }
+          ]);
+          allShapes = toArray(data.shapes);
+          cachedRouteShapes.set(cacheKey, { shapes: allShapes, expMs: now + SHAPE_CACHE_TTL_MS });
+          if (allShapes.length === 0 && errors.length > 0) {
+            return jsonResponse({ ok: false, configured: true, error: errors[0], shapes: [] }, 502);
+          }
+        } catch (err) {
+          return jsonResponse({ ok: false, configured: true, error: err.message, shapes: [] }, 502);
+        }
+      }
+
+      let selected = allShapes;
+      if (dirParam === '0' || dirParam === '1') {
+        const wantDir = Number(dirParam);
+        const byDir = allShapes.filter((s) => s.Direction === wantDir);
+        if (byDir.length > 0) selected = byDir;
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          configured: true,
+          route: routeName,
+          type,
+          shapes: selected.map((s) => ({
+            direction: typeof s.Direction === 'number' ? s.Direction : null,
+            subRoute: s.SubRouteName?.Zh_tw || '',
+            geometry: s.Geometry || ''
+          }))
+        },
+        200,
+        { 'Cache-Control': 'public, max-age=86400, s-maxage=86400' }
+      );
     }
 
     // 4. 雲端自動即時動態端點（全屏東市區公車＋熱門公路客運；或指定 ?type=...&route=... 單一路線）

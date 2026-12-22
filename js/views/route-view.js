@@ -514,12 +514,16 @@ window.RouteView = (() => {
       });
       tileLayer.addTo(map);
 
-      // 路線軌跡線
-      window.L.polyline(latLngs, {
+      // 先畫站牌連線作為備用，再非同步抓取 TDX 真實道路 Shape（WKT LINESTRING / MULTILINESTRING）
+      const fallbackLine = window.L.polyline(latLngs, {
         color: route.color,
         weight: 5,
-        opacity: 0.85
+        opacity: 0.55,
+        dashArray: '6, 6'
       }).addTo(map);
+      localState.leafletRouteLayer = fallbackLine;
+
+      loadAndRenderRouteShape(map, route, dir, fallbackLine);
 
       // 站牌圓點
       stopIds.forEach((sid, idx) => {
@@ -540,6 +544,85 @@ window.RouteView = (() => {
     }
 
     updateLeafletBuses(route, dir);
+  }
+
+  // 解析 WKT LINESTRING / MULTILINESTRING（TDX 為「經度 緯度」，反轉成 Leaflet 所需 [緯度, 經度]）
+  function parseWktToPolylines(wkt) {
+    if (!wkt || typeof wkt !== 'string') return [];
+    const lines = [];
+    const trimmed = wkt.trim();
+    const matchGroups = (str) =>
+      str
+        .split(',')
+        .map((pair) => pair.trim().split(/\s+/).map(Number))
+        .filter((p) => p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        .map(([lng, lat]) => [lat, lng]);
+
+    if (/^MULTILINESTRING/i.test(trimmed)) {
+      const inner = trimmed.replace(/^MULTILINESTRING\s*\(\s*\(/i, '').replace(/\)\s*\)$/, '');
+      inner.split(/\)\s*,\s*\(/).forEach((seg) => {
+        const pts = matchGroups(seg);
+        if (pts.length >= 2) lines.push(pts);
+      });
+    } else if (/^LINESTRING/i.test(trimmed)) {
+      const inner = trimmed.replace(/^LINESTRING\s*\(/i, '').replace(/\)$/, '');
+      const pts = matchGroups(inner);
+      if (pts.length >= 2) lines.push(pts);
+    }
+    return lines;
+  }
+
+  const shapeCache = new Map();
+
+  async function loadAndRenderRouteShape(map, route, dir, fallbackLine) {
+    if (window.location.protocol === 'file:') return;
+    const tdxType = route.tdxType === 'InterCity' ? 'InterCity' : 'City';
+    const queryRoute = route.parentRoute || route.number;
+    const dirNum = dir === 'inbound' ? '1' : '0';
+    const cacheKey = `${tdxType}:${queryRoute}:${dirNum}`;
+
+    let polylines = shapeCache.get(cacheKey);
+    if (!polylines) {
+      try {
+        const res = await fetch(
+          `/api/tdx/route-shape?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(queryRoute)}&dir=${dirNum}`
+        );
+        if (!res.ok) return;
+        const json = await res.json();
+        const shapes = Array.isArray(json.shapes) ? json.shapes : [];
+        const target =
+          shapes.find((s) => s.subRoute === route.number) ||
+          shapes.find((s) => s.direction === Number(dirNum)) ||
+          shapes[0];
+        if (!target || !target.geometry) return;
+        polylines = parseWktToPolylines(target.geometry);
+        if (polylines.length === 0) return;
+        shapeCache.set(cacheKey, polylines);
+      } catch {
+        return;
+      }
+    }
+
+    if (localState.leafletMap !== map) return;
+    if (fallbackLine && map.hasLayer(fallbackLine)) {
+      map.removeLayer(fallbackLine);
+    }
+    const group = window.L.featureGroup(
+      polylines.map((pts) =>
+        window.L.polyline(pts, {
+          color: route.color,
+          weight: 5,
+          opacity: 0.9,
+          lineJoin: 'round'
+        })
+      )
+    ).addTo(map);
+    localState.leafletRouteLayer = group;
+    try {
+      map.fitBounds(group.getBounds(), { padding: [28, 28] });
+    } catch {
+      // ignore bounds error
+    }
   }
 
   function updateLeafletBuses(route, dir) {

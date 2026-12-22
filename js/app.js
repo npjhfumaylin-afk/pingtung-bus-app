@@ -332,24 +332,13 @@ window.AppStore = (() => {
   }
 
   function syncModeToolbarUi() {
-    const mode = window.BusSimulator.state.dataMode;
-    document.getElementById('btnModeTimetable')?.classList.toggle('active', mode === 'timetable');
-    document.getElementById('btnModeDemo')?.classList.toggle('active', mode === 'demo');
-    document.getElementById('btnModeTdx')?.classList.toggle('active', mode === 'tdx');
-
-    const speedGrp = document.getElementById('demoSpeedGroup');
-    if (speedGrp) speedGrp.style.display = mode === 'demo' ? 'inline-flex' : 'none';
-
     const clockEl = document.getElementById('simClockText');
     if (clockEl) {
       const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
-      if (mode === 'tdx') {
-        clockEl.textContent = `TDX 官方即時 (${nowStr})`;
-      } else if (mode === 'timetable') {
-        clockEl.textContent = `真實時刻 ${nowStr}`;
-      } else {
-        clockEl.textContent = '模擬展示運轉中';
-      }
+      const syncTime = window.BusSimulator.state.tdxConfig.lastSyncTime;
+      clockEl.textContent = window.BusSimulator.state.tdxConfig.enabled
+        ? `TDX 官方即時 (${syncTime ? syncTime.slice(0, 5) : nowStr})`
+        : `TDX 官方即時 連線中 (${nowStr})`;
     }
   }
 
@@ -409,54 +398,25 @@ window.AppStore = (() => {
     document.getElementById('closeReportModalBtn')?.addEventListener('click', closeReportModal);
     document.getElementById('closeTimetableModalBtn')?.addEventListener('click', closeTimetableModal);
 
-    // 模式切換按鈕（真實時刻 / 模擬展示 / TDX 官方即時）
-    document.getElementById('btnModeTimetable')?.addEventListener('click', () => {
-      window.BusSimulator.setDataMode('timetable');
-      syncModeToolbarUi();
-      renderActiveView(true);
-      showToast('已切換為「真實時刻模式」：依目前台灣時間與官方時刻表演算');
-    });
-
-    document.getElementById('btnModeDemo')?.addEventListener('click', () => {
-      window.BusSimulator.setDataMode('demo');
-      syncModeToolbarUi();
-      renderActiveView(true);
-      showToast('已切換為「模擬展示模式」：可調整 1x / 3x / 6x 觀察動態');
-    });
-
-    document.getElementById('btnModeTdx')?.addEventListener('click', () => {
-      if (!window.BusSimulator.state.tdxConfig.enabled) {
-        openSettingsModal();
-        showToast('請先於設定中輸入免費申請的 TDX 金鑰即可啟用官方即時動態');
-        return;
+    // 純 TDX 即時模式：立即更新按鈕
+    document.getElementById('btnRefreshTdx')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btnRefreshTdx');
+      if (btn) btn.textContent = '更新中...';
+      const res = await window.BusSimulator.tryAutoConnectCloudTdx();
+      const active = window.BusSimulator.state.activeDetailRoute;
+      if (active && active.tdxType === 'InterCity') {
+        await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
       }
-      window.BusSimulator.setDataMode('tdx');
+      if (btn) btn.textContent = '↻ 立即更新';
       syncModeToolbarUi();
       renderActiveView(true);
-      showToast('已切換為「官方 TDX 即時模式」');
+      showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
     });
 
     // 點擊彈窗遮罩關閉
     document.querySelectorAll('.modal-backdrop').forEach((m) => {
       m.addEventListener('click', (e) => {
         if (e.target === m) m.classList.remove('open');
-      });
-    });
-
-    // 模擬速度控制列
-    document.getElementById('simPauseBtn')?.addEventListener('click', (e) => {
-      const next = !window.BusSimulator.state.paused;
-      window.BusSimulator.setPaused(next);
-      e.target.textContent = next ? '▶' : '⏸';
-    });
-
-    document.querySelectorAll('[data-sim-speed]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mult = Number(btn.dataset.simSpeed);
-        window.BusSimulator.setSpeedMultiplier(mult);
-        document.querySelectorAll('[data-sim-speed]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        showToast(`動態模擬速度已調整為 ${mult}x`);
       });
     });
 

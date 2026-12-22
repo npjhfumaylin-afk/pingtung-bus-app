@@ -6,8 +6,8 @@ window.BusSimulator = (() => {
   const { stops, routes } = window.PINGTUNG_DATA;
 
   const state = {
-    // 'timetable' (依真實台灣時間與官方時刻表即時演算) | 'demo' (展示動態模擬 1x/3x/6x) | 'tdx' (官方 TDX API 即時串接)
-    dataMode: 'timetable',
+    // 固定純 TDX 官方即時模式
+    dataMode: 'tdx',
     paused: false,
     speedMultiplier: 1,
     lastTickMs: Date.now(),
@@ -322,8 +322,11 @@ window.BusSimulator = (() => {
     const stopId = route.directions[dir].stops[stopIndex];
     const stopObj = stops[stopId];
 
-    // 1. 若已啟用官方 TDX 即時模式（絕不掉回下方模擬倒數 27 分）
-    if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
+    // 1. 純 TDX 官方即時模式（絕不掉回下方模擬倒數 27 分）
+    if (state.dataMode === 'tdx') {
+      if (!state.tdxConfig.enabled) {
+        return { minutes: 999, statusText: '連線中', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+      }
       const key = stopObj ? `${route.number}|${dir}|${normalizeStopName(stopObj.name)}` : '';
       const tdx = key ? state.tdxEtaMap[key] : null;
       const matchingBus =
@@ -876,12 +879,8 @@ window.BusSimulator = (() => {
     }
   }
 
-  function setDataMode(mode) {
-    if (mode === 'tdx' && !state.tdxConfig.enabled) {
-      return false;
-    }
-    state.dataMode = mode;
-    if (mode === 'timetable') rebuildTimetableBuses();
+  function setDataMode() {
+    state.dataMode = 'tdx';
     syncActiveBusPool();
     notify();
     return true;

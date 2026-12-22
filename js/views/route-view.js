@@ -43,6 +43,7 @@ window.RouteView = (() => {
   }
 
   function renderRouteList(container) {
+    window.BusSimulator.selectActiveDetailRoute(null);
     const filtered = getFilteredRoutes();
     const categories = [
       { id: 'all', label: '全部路線' },
@@ -733,6 +734,7 @@ window.RouteView = (() => {
   }
 
   function bindDetailEvents(container, route) {
+    window.BusSimulator.selectActiveDetailRoute(route);
     const backBtn = container.querySelector('#backToRouteListBtn');
     if (backBtn) {
       backBtn.addEventListener('click', () => {

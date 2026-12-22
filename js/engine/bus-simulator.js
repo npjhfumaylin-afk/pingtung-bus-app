@@ -631,6 +631,9 @@ window.BusSimulator = (() => {
       if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
         if (state.tdxConfig.cloudMode) {
           syncFromCloudLive(true);
+          if (state.activeDetailRoute && state.activeDetailRoute.tdxType === 'InterCity') {
+            fetchSingleRouteLive(state.activeDetailRoute.parentRoute || state.activeDetailRoute.number, 'InterCity');
+          }
         } else {
           syncTdxLive();
         }
@@ -638,14 +641,15 @@ window.BusSimulator = (() => {
     }, 20000);
   }
 
-  function applyTdxPayload(json, isCloudMode = false) {
-    const nextEtaMap = {};
+  function applyTdxPayload(json, isCloudMode = false, mergeOnly = false) {
+    const nextEtaMap = mergeOnly ? { ...state.tdxEtaMap } : {};
     const allEtas = [...toArray(json.data?.cityEta), ...toArray(json.data?.interEta)];
     allEtas.forEach((item) => {
-      const rName = item?.RouteName?.Zh_tw;
+      const baseName = item?.RouteName?.Zh_tw;
+      const subName = item?.SubRouteName?.Zh_tw;
       const dir = item?.Direction === 1 ? 'inbound' : 'outbound';
       const sName = normalizeStopName(item?.StopName?.Zh_tw);
-      if (!rName || !sName) return;
+      if ((!baseName && !subName) || !sName) return;
       let nextTime = null;
       if (item.NextBusTime) {
         const dt = new Date(item.NextBusTime);
@@ -654,21 +658,26 @@ window.BusSimulator = (() => {
         }
       }
       const plate = item.PlateNumb && item.PlateNumb !== '-1' ? item.PlateNumb : '';
-      nextEtaMap[`${rName}|${dir}|${sName}`] = {
+      const entry = {
         stopStatus: item.StopStatus,
         estimateSec: typeof item.EstimateTime === 'number' ? item.EstimateTime : null,
         nextBusTime: nextTime,
         plate,
         updateTime: item.UpdateTime
       };
+      if (subName) nextEtaMap[`${subName}|${dir}|${sName}`] = entry;
+      if (baseName) nextEtaMap[`${baseName}|${dir}|${sName}`] = entry;
     });
 
-    const nextTdxBuses = [];
-    const seenPlates = new Set();
+    const nextTdxBuses = mergeOnly ? state.tdxBuses.filter((b) => {
+      if (!json.route) return true;
+      return b.routeNumber !== json.route && b.parentRoute !== json.route;
+    }) : [];
+    const seenPlates = new Set(nextTdxBuses.map((b) => b.plate));
     const allBusPos = [...toArray(json.data?.cityBus), ...toArray(json.data?.interBus)];
     allBusPos.forEach((b) => {
-      const rName = b?.RouteName?.Zh_tw;
-      const route = routes.find((r) => r.number === rName);
+      const rName = b?.SubRouteName?.Zh_tw || b?.RouteName?.Zh_tw;
+      const route = routes.find((r) => r.number === rName) || routes.find((r) => r.number === b?.RouteName?.Zh_tw);
       if (!route || !b?.BusPosition || !b?.PlateNumb || seenPlates.has(b.PlateNumb)) return;
       seenPlates.add(b.PlateNumb);
       const dir = b.Direction === 1 ? 'inbound' : 'outbound';
@@ -691,6 +700,7 @@ window.BusSimulator = (() => {
         id: `${route.id}_${b.PlateNumb}`,
         routeId: route.id,
         routeNumber: route.number,
+        parentRoute: route.parentRoute || route.number,
         plate: b.PlateNumb,
         dir,
         progress: nearestIdx,
@@ -722,6 +732,43 @@ window.BusSimulator = (() => {
     syncActiveBusPool();
     notify();
     return { ok: true, message: state.tdxConfig.lastSyncStatus };
+  }
+
+  // 按需抓取單一路線即時資料（供未包含在預設熱門清單內的公路客運如 8230/8238 使用，節省 TDX 額度）
+  async function fetchSingleRouteLive(routeNumber, tdxType = 'InterCity') {
+    if (!routeNumber || window.location.protocol === 'file:') return { ok: false };
+    try {
+      const url = getApiUrl(
+        `/api/tdx/live?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(routeNumber)}`
+      );
+      const res = await fetch(url, { method: 'GET' });
+      if (!res.ok) return { ok: false };
+      const json = await res.json();
+      if (!json.ok || !json.configured) return { ok: false };
+      return applyTdxPayload(json, true, true);
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  function selectActiveDetailRoute(route) {
+    if (!route) {
+      state.activeDetailRoute = null;
+      return;
+    }
+    state.activeDetailRoute = {
+      number: route.number,
+      parentRoute: route.parentRoute || route.number,
+      tdxType: route.tdxType || 'City'
+    };
+    if (
+      state.dataMode === 'tdx' &&
+      state.tdxConfig.enabled &&
+      state.tdxConfig.cloudMode &&
+      route.tdxType === 'InterCity'
+    ) {
+      fetchSingleRouteLive(route.parentRoute || route.number, 'InterCity');
+    }
   }
 
   // 自動向雲端後端 GET /api/tdx/live 取得即時資料（使用伺服器環境變數，前端完全不碰金鑰）
@@ -894,6 +941,7 @@ window.BusSimulator = (() => {
           route = {
             id: num,
             number: num,
+            parentRoute: item.parentRoute || num,
             routeId: item.RouteID || num,
             tdxType,
             routeType: item.routeType || 'general',
@@ -963,6 +1011,8 @@ window.BusSimulator = (() => {
     findNearbyStops,
     haversineMeters,
     loadStaticRoutesIndex,
+    fetchSingleRouteLive,
+    selectActiveDetailRoute,
     testAndSyncTdx: syncTdxLive,
     tryAutoConnectCloudTdx: () => syncFromCloudLive(true),
     setDataMode,

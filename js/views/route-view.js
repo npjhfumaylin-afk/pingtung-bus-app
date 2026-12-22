@@ -213,10 +213,14 @@ window.RouteView = (() => {
 
   function renderRouteDetail(container) {
     const route = window.BusSimulator.getRouteById(localState.selectedRouteId) || routes[0];
+    const hasOutbound = route.directions.outbound && route.directions.outbound.stops.length > 0;
     const hasInbound = route.directions.inbound && route.directions.inbound.stops.length > 0;
     if (!hasInbound && localState.selectedDir === 'inbound') {
       localState.selectedDir = 'outbound';
+    } else if (!hasOutbound && hasInbound && localState.selectedDir === 'outbound') {
+      localState.selectedDir = 'inbound';
     }
+    const bothDirs = hasOutbound && hasInbound;
     const dirObj = route.directions[localState.selectedDir];
     const isFav = window.AppStore.isRouteFavorite(route.id);
     const dirBuses = window.BusSimulator.state.buses.filter(
@@ -247,15 +251,19 @@ window.RouteView = (() => {
           </div>
           <p class="route-desc-note">${route.description}</p>
 
-          <!-- 去程 / 返程切換（單向循環或無返程站序時自動隱藏返程按鈕） -->
-          <div class="segmented-control" id="dirToggleGroup" ${hasInbound ? '' : 'style="grid-template-columns:1fr;"'}>
-            <button class="seg-btn ${localState.selectedDir === 'outbound' ? 'active' : ''}" data-dir="outbound">
-              ${hasInbound ? '去程' : '單向/循環'} 往 ${route.directions.outbound.destination} (${route.directions.outbound.stops.length}站)
-            </button>
+          <!-- 去程 / 返程切換（單向路線自動隱藏空方向按鈕） -->
+          <div class="segmented-control" id="dirToggleGroup" ${bothDirs ? '' : 'style="grid-template-columns:1fr;"'}>
+            ${
+              hasOutbound || !hasInbound
+                ? `<button class="seg-btn ${localState.selectedDir === 'outbound' ? 'active' : ''}" data-dir="outbound">
+                    ${bothDirs ? '去程' : '單向/循環'} 往 ${route.directions.outbound.destination} (${route.directions.outbound.stops.length}站)
+                  </button>`
+                : ''
+            }
             ${
               hasInbound
                 ? `<button class="seg-btn ${localState.selectedDir === 'inbound' ? 'active' : ''}" data-dir="inbound">
-                    返程 往 ${route.directions.inbound.destination} (${route.directions.inbound.stops.length}站)
+                    ${bothDirs ? '返程' : '單向/返程'} 往 ${route.directions.inbound.destination} (${route.directions.inbound.stops.length}站)
                   </button>`
                 : ''
             }

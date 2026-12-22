@@ -127,24 +127,34 @@ function normalizeRouteList(cityRaw, interRaw) {
   const seen = new Set();
 
   const pushRoute = (item, tdxType) => {
-    const number = String(item?.RouteName?.Zh_tw || '').trim();
-    if (!number) return;
-    const key = `${tdxType}:${number}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-
-    const dep = String(item?.DepartureStopNameZh || '').trim();
-    const dst = String(item?.DestinationStopNameZh || '').trim();
+    const baseNum = String(item?.RouteName?.Zh_tw || '').trim();
+    if (!baseNum) return;
+    const baseDep = String(item?.DepartureStopNameZh || '').trim();
+    const baseDst = String(item?.DestinationStopNameZh || '').trim();
     const op = String(item?.Operators?.[0]?.OperatorName?.Zh_tw || '').trim() || (tdxType === 'City' ? '屏東客運' : '公路客運');
-    const name = dep && dst ? `${dep} ⇄ ${dst}` : (item?.RouteName?.Zh_tw || number);
 
-    out.push({
-      number,
-      tdxType,
-      name,
-      departure: dep || '起點',
-      destination: dst || '終點',
-      operator: op
+    const subRoutes = toArray(item?.SubRoutes);
+    const candidates = subRoutes.length > 0 ? subRoutes : [{ SubRouteName: { Zh_tw: baseNum }, Headsign: '' }];
+
+    candidates.forEach((sub) => {
+      const subName = String(sub?.SubRouteName?.Zh_tw || baseNum).trim();
+      if (!subName) return;
+      const key = `${tdxType}:${subName}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      const dep = baseDep || '起點';
+      const dst = baseDst || '終點';
+      out.push({
+        number: subName,
+        parentRoute: baseNum,
+        tdxType,
+        name: `${dep} ⇄ ${dst}`,
+        departure: dep,
+        destination: dst,
+        headsign: String(sub?.Headsign || '').trim(),
+        operator: op
+      });
     });
   };
 
@@ -263,11 +273,11 @@ export default {
         const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
           {
             key: 'cityRoutes',
-            url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
+            url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
           },
           {
             key: 'interRoutes',
-            url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${interCond}&$select=RouteUID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
+            url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${interCond}&$select=RouteUID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
           }
         ]);
         const routes = normalizeRouteList(data.cityRoutes, data.interRoutes);

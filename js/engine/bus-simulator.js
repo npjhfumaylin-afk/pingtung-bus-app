@@ -895,6 +895,14 @@ window.BusSimulator = (() => {
         } else {
           route.routeId = item.RouteID || route.routeId || num;
           route.routeType = item.routeType || route.routeType || 'general';
+          if (dep && dst && dep !== '起點' && dst !== '終點') {
+            route.name = `${dep} ⇄ ${dst}`;
+            route.directions.outbound.destination = dst;
+            route.directions.outbound.label = `去程 往 ${dst}`;
+            route.directions.inbound.destination = dep;
+            route.directions.inbound.label = `返程 往 ${dep}`;
+          }
+          if (item.operator) route.operator = item.operator;
         }
 
         // 若該路線尚未內建站點且靜態索引檔有站名，直接掛載站牌清單（不打 TDX）

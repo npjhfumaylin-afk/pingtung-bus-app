@@ -123,18 +123,28 @@ async function fetchBatch(endpoints) {
 function indexStopsByRoute(stopOfRouteList, tdxType) {
   const map = new Map();
   for (const sor of toArray(stopOfRouteList)) {
-    const rName = String(sor?.RouteName?.Zh_tw || '').trim();
-    if (!rName) continue;
-    const key = `${tdxType}:${rName}`;
-    if (!map.has(key)) map.set(key, { outbound: [], inbound: [] });
-    const bucket = map.get(key);
+    const subName = String(sor?.SubRouteName?.Zh_tw || sor?.RouteName?.Zh_tw || '').trim();
+    const baseName = String(sor?.RouteName?.Zh_tw || '').trim();
+    if (!subName) continue;
     const dirKey = sor.Direction === 1 ? 'inbound' : 'outbound';
     const names = toArray(sor.Stops)
       .sort((a, b) => (a.StopSequence || 0) - (b.StopSequence || 0))
       .map((s) => String(s?.StopName?.Zh_tw || '').trim())
       .filter(Boolean);
-    if (names.length > bucket[dirKey].length) {
-      bucket[dirKey] = names;
+
+    const record = (nameKey) => {
+      const key = `${tdxType}:${nameKey}`;
+      if (!map.has(key)) map.set(key, { outbound: [], inbound: [] });
+      const bucket = map.get(key);
+      if (names.length > bucket[dirKey].length) {
+        bucket[dirKey] = names;
+      }
+    };
+
+    record(subName);
+    if (baseName && baseName !== subName && !map.has(`${tdxType}:${baseName}`)) {
+      // 僅在主線尚未有資料時作為後備
+      record(baseName);
     }
   }
   return map;
@@ -144,11 +154,11 @@ async function main() {
   const endpoints = [
     {
       key: 'cityRoutes',
-      url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
+      url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
     },
     {
       key: 'interRoutes',
-      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${INTERCITY_FILTER}&$select=RouteUID,RouteID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${INTERCITY_FILTER}&$select=RouteUID,RouteID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
     },
     {
       key: 'cityStops',
@@ -160,7 +170,7 @@ async function main() {
     }
   ];
 
-  console.log(WORKER_URL ? `透過 Worker (${WORKER_URL}) 抓取屏東全路線與站牌...` : '透過 TDX API 抓取屏東全路線與站牌...');
+  console.log(WORKER_URL ? `透過 Worker (${WORKER_URL}) 抓取屏東全路線、支線與站牌...` : '透過 TDX API 抓取屏東全路線、支線與站牌...');
   const raw = await fetchBatch(endpoints);
 
   const cityStopMap = indexStopsByRoute(raw.cityStops, 'City');
@@ -171,28 +181,40 @@ async function main() {
 
   const pushAll = (list, tdxType, stopMap) => {
     for (const r of toArray(list)) {
-      const routeName = String(r?.RouteName?.Zh_tw || '').trim();
-      if (!routeName) continue;
-      const key = `${tdxType}:${routeName}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const baseName = String(r?.RouteName?.Zh_tw || '').trim();
+      if (!baseName) continue;
+      const baseDep = String(r?.DepartureStopNameZh || '').trim();
+      const baseDst = String(r?.DestinationStopNameZh || '').trim();
+      const operator = String(r?.Operators?.[0]?.OperatorName?.Zh_tw || (tdxType === 'City' ? '屏東客運' : '公路客運'));
 
-      const dirStops = stopMap.get(key) || { outbound: [], inbound: [] };
-      const allStopNames = [...dirStops.outbound, ...dirStops.inbound];
-      const dep = String(r?.DepartureStopNameZh || dirStops.outbound[0] || '').trim();
-      const dst = String(r?.DestinationStopNameZh || dirStops.outbound[dirStops.outbound.length - 1] || '').trim();
+      const subRoutes = toArray(r?.SubRoutes);
+      const candidates = subRoutes.length > 0 ? subRoutes : [{ SubRouteName: { Zh_tw: baseName } }];
 
-      routes.push({
-        RouteID: String(r?.RouteID || r?.RouteUID || routeName),
-        RouteName: normalizeDisplayRouteName(routeName),
-        tdxType,
-        dep,
-        dst,
-        operator: String(r?.Operators?.[0]?.OperatorName?.Zh_tw || (tdxType === 'City' ? '屏東客運' : '公路客運')),
-        routeType: classifyRouteType(routeName, dep, dst, allStopNames),
-        outbound: dirStops.outbound,
-        inbound: dirStops.inbound
-      });
+      for (const sub of candidates) {
+        const subName = String(sub?.SubRouteName?.Zh_tw || baseName).trim();
+        if (!subName) continue;
+        const key = `${tdxType}:${subName}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const dirStops = stopMap.get(key) || stopMap.get(`${tdxType}:${baseName}`) || { outbound: [], inbound: [] };
+        const allStopNames = [...dirStops.outbound, ...dirStops.inbound];
+        const dep = baseDep || dirStops.outbound[0] || '';
+        const dst = baseDst || dirStops.outbound[dirStops.outbound.length - 1] || '';
+
+        routes.push({
+          RouteID: String(sub?.SubRouteID || r?.RouteID || r?.RouteUID || subName),
+          RouteName: normalizeDisplayRouteName(subName),
+          parentRoute: baseName,
+          tdxType,
+          dep,
+          dst,
+          operator,
+          routeType: classifyRouteType(subName, dep, dst, allStopNames),
+          outbound: dirStops.outbound,
+          inbound: dirStops.inbound
+        });
+      }
     }
   };
 

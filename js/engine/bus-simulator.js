@@ -838,6 +838,87 @@ window.BusSimulator = (() => {
 
   init();
 
+  // 優先讀取靜態索引檔 js/data/routes-index.json，不在前端開啟時打 TDX 抓路線與站牌
+  async function loadStaticRoutesIndex() {
+    if (window.location.protocol === 'file:') return { ok: false, count: routes.length };
+    try {
+      const res = await fetch('./js/data/routes-index.json', { cache: 'default' });
+      if (!res.ok) return { ok: false, count: routes.length };
+      const json = await res.json();
+      const indexRoutes = toArray(json.routes);
+      if (indexRoutes.length === 0) return { ok: false, count: routes.length };
+
+      indexRoutes.forEach((item) => {
+        const num = String(item.RouteName || '').trim();
+        if (!num) return;
+        const dep = item.dep || '起點';
+        const dst = item.dst || '終點';
+        const tdxType = item.tdxType === 'InterCity' ? 'InterCity' : 'City';
+        let route = routes.find((r) => r.number === num);
+
+        if (!route) {
+          const typeMeta =
+            item.routeType === 'campus'
+              ? { category: 'campus', label: '大專通勤', color: '#0369a1' }
+              : item.routeType === 'tourist'
+              ? { category: 'tourist', label: '觀光好行', color: '#d97706' }
+              : item.routeType === 'commuter_market'
+              ? { category: 'county', label: '市集通勤', color: '#0f766e' }
+              : tdxType === 'InterCity'
+              ? { category: 'county', label: '公路客運', color: '#f77f00' }
+              : { category: 'city', label: '市區公車', color: '#0077b6' };
+
+          route = {
+            id: num,
+            number: num,
+            routeId: item.RouteID || num,
+            tdxType,
+            routeType: item.routeType || 'general',
+            name: `${dep} ⇄ ${dst}`,
+            category: typeMeta.category,
+            categoryLabel: typeMeta.label,
+            operator: item.operator || (tdxType === 'InterCity' ? '公路客運' : '屏東客運'),
+            color: typeMeta.color,
+            fareType: tdxType === 'InterCity' ? 'mileage' : 'segment',
+            baseFare: tdxType === 'InterCity' ? 23 : 12,
+            minPerStop: tdxType === 'InterCity' ? 2.2 : 1.7,
+            headwayMinutes: 60,
+            serviceHours: '依當日官方班表',
+            description: `資料來源：靜態路線索引（${item.routeType || 'general'}）。即時車位與到站秒數透過 /api/tdx/live 更新。`,
+            directions: {
+              outbound: { label: `去程 往 ${dst}`, destination: dst, stops: [], timetable: [] },
+              inbound: { label: `返程 往 ${dep}`, destination: dep, stops: [], timetable: [] }
+            },
+            initialBuses: []
+          };
+          routes.push(route);
+        } else {
+          route.routeId = item.RouteID || route.routeId || num;
+          route.routeType = item.routeType || route.routeType || 'general';
+        }
+
+        // 若該路線尚未內建站點且靜態索引檔有站名，直接掛載站牌清單（不打 TDX）
+        ['outbound', 'inbound'].forEach((dirKey) => {
+          const names = toArray(item[dirKey]);
+          if (route.directions[dirKey].stops.length === 0 && names.length > 0) {
+            route.directions[dirKey].stops = names.map((sName, idx) => {
+              const sid = `IDX_${num}_${dirKey}_${idx}`;
+              if (!stops[sid]) {
+                stops[sid] = { id: sid, name: sName, area: '屏東縣', lat: 22.6693, lng: 120.4862 };
+              }
+              return sid;
+            });
+          }
+        });
+      });
+
+      notify();
+      return { ok: true, count: routes.length };
+    } catch {
+      return { ok: false, count: routes.length };
+    }
+  }
+
   return {
     state,
     tick,
@@ -850,6 +931,7 @@ window.BusSimulator = (() => {
     updateBusFromEsp32,
     findNearbyStops,
     haversineMeters,
+    loadStaticRoutesIndex,
     testAndSyncTdx: syncTdxLive,
     tryAutoConnectCloudTdx: () => syncFromCloudLive(true),
     setDataMode,

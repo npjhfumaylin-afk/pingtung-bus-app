@@ -2,6 +2,7 @@ const {
   setCorsHeaders,
   formatTaipeiTime,
   buildDefaultEndpoints,
+  buildSingleRouteLiveEndpoints,
   fetchEndpoints,
   getCachedLive,
   setCachedLive
@@ -9,13 +10,8 @@ const {
 
 module.exports = async function handler(req, res) {
   setCorsHeaders(res);
-
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
-  if (req.method !== 'GET') {
-    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
-  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
 
   const clientId = String(process.env.TDX_CLIENT_ID || '').trim();
   const clientSecret = String(process.env.TDX_CLIENT_SECRET || '').trim();
@@ -27,6 +23,32 @@ module.exports = async function handler(req, res) {
       configured: false,
       error: '雲端後端尚未設定 TDX_CLIENT_ID / TDX_CLIENT_SECRET 環境變數'
     });
+  }
+
+  const routeParam = String(req.query?.route || '').trim();
+  const typeParam = req.query?.type === 'InterCity' ? 'InterCity' : 'City';
+
+  if (routeParam) {
+    try {
+      const { data, errors } = await fetchEndpoints(
+        clientId,
+        clientSecret,
+        buildSingleRouteLiveEndpoints(typeParam, routeParam)
+      );
+      res.setHeader('Cache-Control', 's-maxage=20, stale-while-revalidate=10');
+      return res.status(200).json({
+        ok: true,
+        configured: true,
+        source: 'cloud-env',
+        route: routeParam,
+        type: typeParam,
+        data,
+        errors,
+        fetchedAt: formatTaipeiTime()
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, configured: true, error: err.message });
+    }
   }
 
   const cached = getCachedLive();

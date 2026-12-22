@@ -477,8 +477,11 @@ window.AppStore = (() => {
     syncModeToolbarUi();
     renderActiveView(true);
 
-    // 自動偵測雲端後端是否已設定 TDX 環境變數；若有則免填金鑰自動切換為真實即時動態
-    window.BusSimulator.tryAutoConnectCloudTdx().then((res) => {
+    // 優先載入靜態路線索引檔 js/data/routes-index.json，只在即時動態時呼叫 /api/tdx/live
+    window.BusSimulator.loadStaticRoutesIndex().then((idxRes) => {
+      if (idxRes && idxRes.ok) renderActiveView(true);
+      return window.BusSimulator.tryAutoConnectCloudTdx();
+    }).then((res) => {
       if (res && res.ok) {
         syncModeToolbarUi();
         renderActiveView(true);

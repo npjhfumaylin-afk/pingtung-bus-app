@@ -1,27 +1,35 @@
 /**
- * Cloudflare Worker 後端代理（免開電腦、保護 TDX 金鑰、支援全站靜態檔案託管）
+ * Cloudflare Worker 後端代理（免開電腦、保護 TDX 金鑰、支援全屏東公車路線與即時動態）
  *
  * 環境變數設定（Cloudflare Dashboard → Settings → Variables and Secrets）：
  * - TDX_CLIENT_ID      (Secret) 交通部 TDX 平台 Client ID
  * - TDX_CLIENT_SECRET  (Secret) 交通部 TDX 平台 Client Secret
  *
  * 提供 API 端點：
- * - GET  /api/tdx/status  查看雲端是否已設定環境變數金鑰（不外洩金鑰）
- * - GET  /api/tdx/live    直接用雲端環境變數抓取屏東公車即時資料（內建 20 秒快取）
- * - POST /api/tdx/proxy   相容代理端點（優先使用雲端環境變數；未設定時亦可傳入測試金鑰）
+ * - GET  /api/tdx/status                          查看雲端是否已設定環境變數金鑰
+ * - GET  /api/tdx/routes                          抓取屏東縣全部市區公車＋主要公路客運路線清單（6 小時快取）
+ * - GET  /api/tdx/route-stops?type=City&route=508 按需抓取任一路線之去返程完整站序與經緯度（1 小時快取）
+ * - GET  /api/tdx/live[?type=InterCity&route=8202]抓取全屏東市區公車即時動態，或指定單一路線即時動態（20 秒快取）
+ * - POST /api/tdx/proxy                           相容代理端點
  */
 
 const TDX_TOKEN_URL = 'https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token';
 const ALLOWED_TDX_PREFIX = 'https://tdx.transportdata.tw/api/basic/v2/Bus/';
-const TARGET_ROUTES = ['505', '506', '509', '516', '8201', '8227', '8239', '9189'];
+const INTERCITY_POPULAR = ['8201', '8202', '8203', '8208', '8227', '8239', '9117', '9127', '9188', '9189', '1773', '1780'];
 const LIVE_CACHE_TTL_MS = 20_000;
+const ROUTES_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const STOPS_CACHE_TTL_MS = 60 * 60 * 1000;
 
 let cachedToken = null;
 let cachedTokenClientId = '';
 let cachedTokenExpMs = 0;
 
-let cachedLivePayload = null;
-let cachedLiveExpMs = 0;
+let cachedLiveAll = null;
+let cachedLiveAllExpMs = 0;
+let cachedRoutes = null;
+let cachedRoutesExpMs = 0;
+const cachedRouteStops = new Map();
+const cachedRouteLive = new Map();
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -60,28 +68,91 @@ function formatTaipeiTime(date = new Date()) {
   }
 }
 
-function buildDefaultEndpoints() {
-  const odataFilter = encodeURIComponent(
-    TARGET_ROUTES.map((r) => `RouteName/Zh_tw eq '${r}'`).join(' or ')
+function buildRouteFilter(routes) {
+  return encodeURIComponent(
+    routes.map((r) => `RouteName/Zh_tw eq '${r}'`).join(' or ')
   );
+}
+
+function buildAllLiveEndpoints() {
+  const interFilter = buildRouteFilter(INTERCITY_POPULAR);
   return [
     {
       key: 'cityEta',
-      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/PingtungCounty?$filter=${odataFilter}&$format=JSON`
+      url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/PingtungCounty?$format=JSON'
     },
     {
       key: 'interEta',
-      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/InterCity?$filter=${odataFilter}&$format=JSON`
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/InterCity?$filter=${interFilter}&$format=JSON`
     },
     {
       key: 'cityBus',
-      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/PingtungCounty?$filter=${odataFilter}&$format=JSON`
+      url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/PingtungCounty?$format=JSON'
     },
     {
       key: 'interBus',
-      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/InterCity?$filter=${odataFilter}&$format=JSON`
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/InterCity?$filter=${interFilter}&$format=JSON`
     }
   ];
+}
+
+function buildSingleRouteLiveEndpoints(type, routeName) {
+  const encoded = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+  if (type === 'InterCity') {
+    return [
+      {
+        key: 'interEta',
+        url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/InterCity?$filter=${encoded}&$format=JSON`
+      },
+      {
+        key: 'interBus',
+        url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/InterCity?$filter=${encoded}&$format=JSON`
+      }
+    ];
+  }
+  return [
+    {
+      key: 'cityEta',
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/PingtungCounty?$filter=${encoded}&$format=JSON`
+    },
+    {
+      key: 'cityBus',
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/PingtungCounty?$filter=${encoded}&$format=JSON`
+    }
+  ];
+}
+
+function normalizeRouteList(cityRaw, interRaw) {
+  const out = [];
+  const seen = new Set();
+
+  const pushRoute = (item, tdxType) => {
+    const number = String(item?.RouteName?.Zh_tw || '').trim();
+    if (!number) return;
+    const key = `${tdxType}:${number}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const dep = String(item?.DepartureStopNameZh || '').trim();
+    const dst = String(item?.DestinationStopNameZh || '').trim();
+    const op = String(item?.Operators?.[0]?.OperatorName?.Zh_tw || '').trim() || (tdxType === 'City' ? '屏東客運' : '公路客運');
+    const name = dep && dst ? `${dep} ⇄ ${dst}` : (item?.RouteName?.Zh_tw || number);
+
+    out.push({
+      number,
+      tdxType,
+      name,
+      departure: dep || '起點',
+      destination: dst || '終點',
+      operator: op
+    });
+  };
+
+  toArray(cityRaw).forEach((r) => pushRoute(r, 'City'));
+  toArray(interRaw).forEach((r) => pushRoute(r, 'InterCity'));
+
+  out.sort((a, b) => a.number.localeCompare(b.number, 'zh-Hant', { numeric: true }));
+  return out;
 }
 
 async function getAccessToken(clientId, clientSecret) {
@@ -172,7 +243,104 @@ export default {
       });
     }
 
-    // 2. 雲端自動即時動態端點（不需前端帶金鑰，含 20 秒快取避免耗盡額度）
+    // 2. 取得屏東縣全部公車路線清單（市區全部＋屏東相關公路客運）
+    if (url.pathname === '/api/tdx/routes' && request.method === 'GET') {
+      if (!hasEnvKeys) {
+        return jsonResponse({ ok: false, configured: false, routes: [] }, 200, { 'Cache-Control': 'no-store' });
+      }
+      const now = Date.now();
+      if (cachedRoutes && now < cachedRoutesExpMs) {
+        return jsonResponse(
+          { ...cachedRoutes, cached: true },
+          200,
+          { 'Cache-Control': 'public, max-age=3600, s-maxage=21600' }
+        );
+      }
+      try {
+        const interCond = encodeURIComponent(
+          "startswith(RouteName/Zh_tw,'82') or RouteName/Zh_tw eq '1773' or RouteName/Zh_tw eq '1780' or RouteName/Zh_tw eq '9117' or RouteName/Zh_tw eq '9127' or RouteName/Zh_tw eq '9188' or RouteName/Zh_tw eq '9189'"
+        );
+        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+          {
+            key: 'cityRoutes',
+            url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
+          },
+          {
+            key: 'interRoutes',
+            url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${interCond}&$select=RouteUID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
+          }
+        ]);
+        const routes = normalizeRouteList(data.cityRoutes, data.interRoutes);
+        const payload = {
+          ok: true,
+          configured: true,
+          routes,
+          count: routes.length,
+          errors,
+          fetchedAt: formatTaipeiTime()
+        };
+        cachedRoutes = payload;
+        cachedRoutesExpMs = now + ROUTES_CACHE_TTL_MS;
+        return jsonResponse(
+          { ...payload, cached: false },
+          200,
+          { 'Cache-Control': 'public, max-age=3600, s-maxage=21600' }
+        );
+      } catch (err) {
+        return jsonResponse({ ok: false, configured: true, error: err.message }, 502, { 'Cache-Control': 'no-store' });
+      }
+    }
+
+    // 3. 按需取得任一路線完整去／返程站序與座標
+    if (url.pathname === '/api/tdx/route-stops' && request.method === 'GET') {
+      if (!hasEnvKeys) {
+        return jsonResponse({ ok: false, configured: false, error: '尚未設定 TDX 環境變數' }, 200);
+      }
+      const routeName = String(url.searchParams.get('route') || '').trim();
+      const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
+      if (!routeName) {
+        return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
+      }
+      const cacheKey = `${type}:${routeName}`;
+      const now = Date.now();
+      const cached = cachedRouteStops.get(cacheKey);
+      if (cached && now < cached.expMs) {
+        return jsonResponse(
+          { ...cached.payload, cached: true },
+          200,
+          { 'Cache-Control': 'public, max-age=1800, s-maxage=3600' }
+        );
+      }
+      try {
+        const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+        const endpoint =
+          type === 'InterCity'
+            ? `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/InterCity?$filter=${filter}&$format=JSON`
+            : `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+          { key: 'stopOfRoutes', url: endpoint }
+        ]);
+        const payload = {
+          ok: true,
+          configured: true,
+          route: routeName,
+          type,
+          stopOfRoutes: data.stopOfRoutes || [],
+          errors,
+          fetchedAt: formatTaipeiTime()
+        };
+        cachedRouteStops.set(cacheKey, { payload, expMs: now + STOPS_CACHE_TTL_MS });
+        return jsonResponse(
+          { ...payload, cached: false },
+          200,
+          { 'Cache-Control': 'public, max-age=1800, s-maxage=3600' }
+        );
+      } catch (err) {
+        return jsonResponse({ ok: false, configured: true, error: err.message }, 502);
+      }
+    }
+
+    // 4. 雲端自動即時動態端點（全屏東市區公車＋熱門公路客運；或指定 ?type=...&route=... 單一路線）
     if (url.pathname === '/api/tdx/live' && request.method === 'GET') {
       if (!hasEnvKeys) {
         return jsonResponse(
@@ -186,10 +354,42 @@ export default {
         );
       }
 
+      const routeParam = String(url.searchParams.get('route') || '').trim();
+      const typeParam = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
       const now = Date.now();
-      if (cachedLivePayload && now < cachedLiveExpMs) {
+
+      if (routeParam) {
+        const key = `${typeParam}:${routeParam}`;
+        const hit = cachedRouteLive.get(key);
+        if (hit && now < hit.expMs) {
+          return jsonResponse({ ...hit.payload, cached: true }, 200, { 'Cache-Control': 'public, max-age=15, s-maxage=20' });
+        }
+        try {
+          const { data, errors } = await fetchEndpoints(
+            envClientId,
+            envClientSecret,
+            buildSingleRouteLiveEndpoints(typeParam, routeParam)
+          );
+          const payload = {
+            ok: true,
+            configured: true,
+            source: 'cloud-env',
+            route: routeParam,
+            type: typeParam,
+            data,
+            errors,
+            fetchedAt: formatTaipeiTime()
+          };
+          cachedRouteLive.set(key, { payload, expMs: now + LIVE_CACHE_TTL_MS });
+          return jsonResponse({ ...payload, cached: false }, 200, { 'Cache-Control': 'public, max-age=15, s-maxage=20' });
+        } catch (err) {
+          return jsonResponse({ ok: false, configured: true, error: err.message }, 502, { 'Cache-Control': 'no-store' });
+        }
+      }
+
+      if (cachedLiveAll && now < cachedLiveAllExpMs) {
         return jsonResponse(
-          { ...cachedLivePayload, cached: true },
+          { ...cachedLiveAll, cached: true },
           200,
           { 'Cache-Control': 'public, max-age=15, s-maxage=20' }
         );
@@ -199,7 +399,7 @@ export default {
         const { data, errors } = await fetchEndpoints(
           envClientId,
           envClientSecret,
-          buildDefaultEndpoints()
+          buildAllLiveEndpoints()
         );
         const payload = {
           ok: true,
@@ -209,8 +409,8 @@ export default {
           errors,
           fetchedAt: formatTaipeiTime()
         };
-        cachedLivePayload = payload;
-        cachedLiveExpMs = now + LIVE_CACHE_TTL_MS;
+        cachedLiveAll = payload;
+        cachedLiveAllExpMs = now + LIVE_CACHE_TTL_MS;
 
         return jsonResponse(
           { ...payload, cached: false },
@@ -226,7 +426,7 @@ export default {
       }
     }
 
-    // 3. 相容舊版 POST /api/tdx/proxy（優先用雲端環境變數，亦支援傳入測試金鑰）
+    // 5. 相容舊版 POST /api/tdx/proxy
     if (url.pathname === '/api/tdx/proxy' && request.method === 'POST') {
       let body = {};
       try {
@@ -244,7 +444,7 @@ export default {
       const endpoints =
         Array.isArray(body.endpoints) && body.endpoints.length > 0
           ? body.endpoints
-          : buildDefaultEndpoints();
+          : buildAllLiveEndpoints();
 
       try {
         const { data, errors } = await fetchEndpoints(clientId, clientSecret, endpoints);
@@ -259,7 +459,7 @@ export default {
       }
     }
 
-    // 4. 其他路徑交給靜態資源託管（HTML / CSS / JS / Icon）
+    // 6. 其他路徑交給靜態資源託管
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }

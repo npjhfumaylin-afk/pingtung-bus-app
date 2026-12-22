@@ -213,6 +213,10 @@ window.RouteView = (() => {
 
   function renderRouteDetail(container) {
     const route = window.BusSimulator.getRouteById(localState.selectedRouteId) || routes[0];
+    const hasInbound = route.directions.inbound && route.directions.inbound.stops.length > 0;
+    if (!hasInbound && localState.selectedDir === 'inbound') {
+      localState.selectedDir = 'outbound';
+    }
     const dirObj = route.directions[localState.selectedDir];
     const isFav = window.AppStore.isRouteFavorite(route.id);
     const dirBuses = window.BusSimulator.state.buses.filter(
@@ -243,14 +247,18 @@ window.RouteView = (() => {
           </div>
           <p class="route-desc-note">${route.description}</p>
 
-          <!-- 去程 / 返程切換 -->
-          <div class="segmented-control" id="dirToggleGroup">
+          <!-- 去程 / 返程切換（單向循環或無返程站序時自動隱藏返程按鈕） -->
+          <div class="segmented-control" id="dirToggleGroup" ${hasInbound ? '' : 'style="grid-template-columns:1fr;"'}>
             <button class="seg-btn ${localState.selectedDir === 'outbound' ? 'active' : ''}" data-dir="outbound">
-              去程 往 ${route.directions.outbound.destination} (${route.directions.outbound.stops.length}站)
+              ${hasInbound ? '去程' : '單向/循環'} 往 ${route.directions.outbound.destination} (${route.directions.outbound.stops.length}站)
             </button>
-            <button class="seg-btn ${localState.selectedDir === 'inbound' ? 'active' : ''}" data-dir="inbound">
-              返程 往 ${route.directions.inbound.destination} (${route.directions.inbound.stops.length}站)
-            </button>
+            ${
+              hasInbound
+                ? `<button class="seg-btn ${localState.selectedDir === 'inbound' ? 'active' : ''}" data-dir="inbound">
+                    返程 往 ${route.directions.inbound.destination} (${route.directions.inbound.stops.length}站)
+                  </button>`
+                : ''
+            }
           </div>
 
           <!-- 雙模式動態圖切換器（對話最後一段核心亮點） -->

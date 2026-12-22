@@ -28,17 +28,43 @@ const INTERCITY_FILTER = encodeURIComponent(
 
 const EXPLICIT_TYPES = {
   '509': 'campus',
+  '510': 'campus',
+  '510A': 'campus',
+  '512': 'campus',
+  '516C': 'campus',
+  '519': 'campus',
   '520': 'campus',
-  '9189': 'tourist',
-  '8221': 'commuter_market'
+  '520A': 'campus',
+  '8221': 'commuter_market',
+  '101': 'tourist',
+  '102': 'tourist',
+  '103': 'tourist',
+  '506A': 'tourist',
+  '508': 'tourist',
+  '518': 'tourist',
+  '518A': 'tourist',
+  '601': 'tourist',
+  '603': 'tourist',
+  '8248': 'tourist',
+  '9117': 'tourist',
+  '9127': 'tourist',
+  '9188': 'tourist',
+  '9189': 'tourist'
 };
 
-function classifyRouteType(routeName, stopNames = []) {
+function classifyRouteType(routeName, dep = '', dst = '', stopNames = []) {
   if (EXPLICIT_TYPES[routeName]) return EXPLICIT_TYPES[routeName];
+  const endpoints = `${routeName}|${dep}|${dst}`;
+  if (/屏科|賃居|實中|慈惠醫專|美和科技|大仁科技/.test(endpoints)) return 'campus';
+  if (/好行|觀光|墾丁|小灣|鵝鑾鼻|海生館|四重溪|小琉球|霧台|神山|大鵬灣|溫泉/.test(endpoints)) return 'tourist';
   const joined = stopNames.join('|');
-  if (/屏科|屏東大學|美和|大仁|慈惠|高中|高職|國中|國小|校區|學舍/.test(joined)) return 'campus';
-  if (/墾丁|小灣|南灣|鵝鑾鼻|海生館|四重溪|小琉球|霧台|神山|勝利星村|好行|觀光|大鵬灣|溫泉|原住民族/.test(joined)) return 'tourist';
+  if (/墾丁|小灣|南灣|鵝鑾鼻|海生館|四重溪|小琉球|霧台|神山|好行|觀光|大鵬灣/.test(joined)) return 'tourist';
   return 'general';
+}
+
+function normalizeDisplayRouteName(rawName) {
+  const name = String(rawName || '').trim();
+  return name === '727' ? '小黃公車727' : name;
 }
 
 function toArray(v) {
@@ -158,12 +184,12 @@ async function main() {
 
       routes.push({
         RouteID: String(r?.RouteID || r?.RouteUID || routeName),
-        RouteName: routeName,
+        RouteName: normalizeDisplayRouteName(routeName),
         tdxType,
         dep,
         dst,
         operator: String(r?.Operators?.[0]?.OperatorName?.Zh_tw || (tdxType === 'City' ? '屏東客運' : '公路客運')),
-        routeType: classifyRouteType(routeName, allStopNames),
+        routeType: classifyRouteType(routeName, dep, dst, allStopNames),
         outbound: dirStops.outbound,
         inbound: dirStops.inbound
       });

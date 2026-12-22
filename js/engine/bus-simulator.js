@@ -1,0 +1,860 @@
+/**
+ * 屏東公車即時動態引擎 + 真實時刻表即時演算 + 官方 TDX API 串接 + 混合式擁擠度管理
+ */
+
+window.BusSimulator = (() => {
+  const { stops, routes } = window.PINGTUNG_DATA;
+
+  const state = {
+    // 'timetable' (依真實台灣時間與官方時刻表即時演算) | 'demo' (展示動態模擬 1x/3x/6x) | 'tdx' (官方 TDX API 即時串接)
+    dataMode: 'timetable',
+    paused: false,
+    speedMultiplier: 1,
+    lastTickMs: Date.now(),
+    buses: [], // 目前模式行駛中的車輛
+    demoBuses: [], // 展示模式模擬車輛
+    timetableBuses: [], // 依真實時刻表推算目前在途車輛
+    tdxBuses: [], // TDX 回傳真實車輛
+    tdxEtaMap: {}, // key: `${routeNum}|${dir}|${stopNameNormalized}` -> { statusCode, minutes, nextBusTime, plate, updateTime }
+    crowdReports: [],
+    listeners: new Set(),
+    tdxTimer: null,
+    tdxConfig: {
+      enabled: false,
+      cloudMode: false, // true 表示使用雲端環境變數金鑰（前端零金鑰）
+      apiBase: (typeof window.TDX_PROXY_BASE === 'string' ? window.TDX_PROXY_BASE : '').replace(/\/+$/, ''),
+      clientId: '',
+      clientSecret: '',
+      lastSyncStatus: '尚未偵測到雲端金鑰（目前使用「真實時刻」模式，可於雲端設定環境變數或下方手動測試）',
+      lastSyncTime: null
+    }
+  };
+
+  function parseHHMMToMinutes(hhmm) {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  }
+
+  function formatMinutesToHHMM(totalMins) {
+    const m = Math.round(totalMins) % (24 * 60);
+    const hh = String(Math.floor(m / 60)).padStart(2, '0');
+    const mm = String(m % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function getNowMinutesOfDay() {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+  }
+
+  // 取得該方向第 stopIndex 站距離發車站的累積行車分鐘數
+  function getStopOffsetMinutes(route, dir, stopIndex) {
+    const dirObj = route.directions[dir];
+    if (Array.isArray(dirObj.stopOffsets) && typeof dirObj.stopOffsets[stopIndex] === 'number') {
+      return dirObj.stopOffsets[stopIndex];
+    }
+    const minPerStop = route.minPerStop || (route.fareType === 'mileage' ? 2.2 : 1.7);
+    return Math.round(stopIndex * minPerStop);
+  }
+
+  function normalizeStopName(name) {
+    return String(name || '')
+      .replace(/\(.*?\)/g, '')
+      .replace(/（.*?）/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  // 初始化展示模擬車輛與乘客回報紀錄
+  function init() {
+    state.demoBuses = [];
+    routes.forEach((route) => {
+      route.initialBuses.forEach((b, idx) => {
+        const stopList = route.directions[b.dir].stops;
+        const maxIdx = stopList.length - 1;
+        const clampedProgress = Math.min(Math.max(b.progress, 0), maxIdx - 0.05);
+        state.demoBuses.push({
+          id: `${route.id}_${b.plate}`,
+          routeId: route.id,
+          routeNumber: route.number,
+          plate: b.plate,
+          dir: b.dir,
+          progress: clampedProgress,
+          speedFactor: b.speedFactor || 1.0,
+          occupancy: b.baseOccupancy,
+          crowdingSource: b.crowdingSource,
+          reportCount: b.crowdingSource === 'crowd' ? (idx % 3) + 2 : 0,
+          lastUpdated: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+          angle: 0,
+          lat: stops[stopList[Math.floor(clampedProgress)]].lat,
+          lng: stops[stopList[Math.floor(clampedProgress)]].lng
+        });
+      });
+    });
+
+    state.crowdReports = [
+      {
+        id: 'rep_1',
+        routeNumber: '509',
+        plate: 'EAL-0962',
+        dirLabel: '去程 往 生機系',
+        level: 'moderate',
+        note: '屏東大學站上車多人，還有少許站位',
+        time: '2 分鐘前'
+      },
+      {
+        id: 'rep_2',
+        routeNumber: '9189',
+        plate: 'KKA-8891',
+        dirLabel: '南下 往 小灣(墾丁)',
+        level: 'crowded',
+        note: '大型行李箱佔滿走道，建議等下一班',
+        time: '4 分鐘前'
+      },
+      {
+        id: 'rep_3',
+        routeNumber: '505',
+        plate: 'KKB-1501',
+        dirLabel: '去程 往 永大路',
+        level: 'comfortable',
+        note: '冷氣很涼，後排還有很多空位',
+        time: '6 分鐘前'
+      }
+    ];
+
+    rebuildTimetableBuses();
+    syncActiveBusPool();
+  }
+
+  // 依據「目前真實時鐘 + 官方時刻表」推算出正在路網中行駛的班次與其進度
+  function rebuildTimetableBuses() {
+    const nowMin = getNowMinutesOfDay();
+    const list = [];
+
+    routes.forEach((route) => {
+      ['outbound', 'inbound'].forEach((dir) => {
+        const dirObj = route.directions[dir];
+        const timetable = dirObj.timetable || [];
+        const stopCount = dirObj.stops.length;
+        const totalDuration = Math.max(5, getStopOffsetMinutes(route, dir, stopCount - 1));
+
+        timetable.forEach((depStr, tripIdx) => {
+          const depMin = parseHHMMToMinutes(depStr);
+          const elapsed = nowMin - depMin;
+          if (elapsed >= 0 && elapsed <= totalDuration) {
+            // 依據累積站點分鐘數精確反推目前位於哪兩站之間
+            let progress = 0;
+            for (let s = 0; s < stopCount - 1; s++) {
+              const t0 = getStopOffsetMinutes(route, dir, s);
+              const t1 = getStopOffsetMinutes(route, dir, s + 1);
+              if (elapsed >= t0 && elapsed <= t1) {
+                const span = Math.max(0.2, t1 - t0);
+                progress = s + (elapsed - t0) / span;
+                break;
+              }
+              if (elapsed > t1) progress = s + 1;
+            }
+            progress = Math.min(stopCount - 1.01, Math.max(0, progress));
+
+            // 沿用該路線對應模擬車輛的車牌與擁擠度屬性，以便整合 ESP32 與群眾回報
+            const templateBus =
+              state.demoBuses.find((b) => b.routeId === route.id && b.dir === dir) ||
+              state.demoBuses.find((b) => b.routeId === route.id);
+
+            list.push({
+              id: templateBus ? templateBus.id : `${route.id}_TT_${dir}_${tripIdx}`,
+              routeId: route.id,
+              routeNumber: route.number,
+              plate: templateBus ? templateBus.plate : `${route.number}-0${tripIdx + 1}`,
+              dir,
+              progress,
+              departureTime: depStr,
+              occupancy: templateBus ? templateBus.occupancy : 18,
+              crowdingSource: templateBus ? templateBus.crowdingSource : 'official',
+              reportCount: templateBus ? templateBus.reportCount : 0,
+              lastUpdated: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+              angle: 0,
+              lat: 0,
+              lng: 0
+            });
+          }
+        });
+      });
+    });
+
+    state.timetableBuses = list;
+  }
+
+  function syncActiveBusPool() {
+    if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
+      state.buses = state.tdxBuses;
+    } else if (state.dataMode === 'timetable') {
+      state.buses = state.timetableBuses;
+    } else {
+      state.buses = state.demoBuses;
+    }
+    updateBusCoordinates();
+  }
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function calcBearing(lat1, lng1, lat2, lng2) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const toDeg = (r) => (r * 180) / Math.PI;
+    const y = Math.sin(toRad(lng2 - lng1)) * Math.cos(toRad(lat2));
+    const x =
+      Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+      Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lng2 - lng1));
+    return (toDeg(Math.atan2(y, x)) + 360) % 360;
+  }
+
+  function updateBusCoordinates() {
+    state.buses.forEach((bus) => {
+      if (bus.hasRealCoords) return; // TDX 即時 GPS 座標直接沿用
+      const route = getRouteById(bus.routeId);
+      if (!route) return;
+      const stopIds = route.directions[bus.dir].stops;
+      const idx = Math.min(Math.floor(bus.progress), stopIds.length - 2);
+      const frac = Math.max(0, Math.min(1, bus.progress - idx));
+      const s1 = stops[stopIds[idx]];
+      const s2 = stops[stopIds[idx + 1]];
+      if (!s1 || !s2) return;
+      bus.lat = s1.lat + (s2.lat - s1.lat) * frac;
+      bus.lng = s1.lng + (s2.lng - s1.lng) * frac;
+      bus.angle = calcBearing(s1.lat, s1.lng, s2.lat, s2.lng);
+    });
+  }
+
+  function tick() {
+    const now = Date.now();
+    const dtSec = Math.min((now - state.lastTickMs) / 1000, 2.0);
+    state.lastTickMs = now;
+
+    if (state.dataMode === 'timetable') {
+      rebuildTimetableBuses();
+      syncActiveBusPool();
+      notify();
+      return;
+    }
+
+    if (state.dataMode === 'demo' && !state.paused) {
+      const baseStopsPerSec = 1 / 24;
+      state.demoBuses.forEach((bus) => {
+        const route = getRouteById(bus.routeId);
+        if (!route) return;
+        const stopIds = route.directions[bus.dir].stops;
+        const maxIdx = stopIds.length - 1;
+
+        bus.progress += dtSec * baseStopsPerSec * bus.speedFactor * state.speedMultiplier;
+
+        if (bus.progress >= maxIdx) {
+          bus.progress = 0.05;
+          bus.dir = bus.dir === 'outbound' ? 'inbound' : 'outbound';
+          if (bus.crowdingSource !== 'esp32') {
+            bus.occupancy = Math.max(6, Math.min(44, Math.round(10 + Math.random() * 28)));
+          }
+        }
+        bus.lastUpdated = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      });
+
+      syncActiveBusPool();
+      notify();
+    }
+  }
+
+  function getRouteById(routeId) {
+    return routes.find((r) => r.id === routeId) || null;
+  }
+
+  function getCrowdingInfo(occupancy) {
+    if (occupancy <= 18) {
+      return {
+        level: 'comfortable',
+        label: '有座位',
+        shortLabel: '寬敞',
+        icon: '🟢',
+        colorClass: 'crowd-comfortable',
+        approxRange: `${occupancy} 人（有空位）`
+      };
+    }
+    if (occupancy <= 35) {
+      return {
+        level: 'moderate',
+        label: '微擠(有站位)',
+        shortLabel: '微擠',
+        icon: '🟡',
+        colorClass: 'crowd-moderate',
+        approxRange: `${occupancy} 人（尚可站立）`
+      };
+    }
+    return {
+      level: 'crowded',
+      label: '客滿(擠不上)',
+      shortLabel: '客滿',
+      icon: '🔴',
+      colorClass: 'crowd-crowded',
+      approxRange: `${occupancy} 人（建議等下一班）`
+    };
+  }
+
+  function getSourceBadge(source, reportCount) {
+    if (source === 'esp32') return '📡 ESP32 無線感測';
+    if (source === 'crowd') return `🙋 群眾回報 (${reportCount || 1} 筆)`;
+    return '🏛️ 官方車機回傳';
+  }
+
+  /**
+   * 取得站牌預估到站資訊（統一支援 TDX 即時資料 / 真實時刻表 / 模擬引擎）
+   * statusBadgeKind: 'arriving' | 'soon' | 'countdown' | 'clock' | 'due' | 'no_service'
+   */
+  function getStopEta(routeId, dir, stopIndex) {
+    const route = getRouteById(routeId);
+    if (!route) return null;
+    const stopId = route.directions[dir].stops[stopIndex];
+    const stopObj = stops[stopId];
+
+    // 1. 若已啟用官方 TDX 即時模式且有此站資料
+    if (state.dataMode === 'tdx' && state.tdxConfig.enabled && stopObj) {
+      const key = `${route.number}|${dir}|${normalizeStopName(stopObj.name)}`;
+      const tdx = state.tdxEtaMap[key];
+      if (tdx) {
+        const matchingBus =
+          state.buses.find((b) => b.routeId === routeId && b.plate === tdx.plate) ||
+          state.buses.find((b) => b.routeId === routeId && b.dir === dir) ||
+          null;
+
+        if (tdx.stopStatus === 3) {
+          return { minutes: 999, statusText: '末班駛離', badgeKind: 'due', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+        if (tdx.stopStatus === 1 || tdx.stopStatus === 4) {
+          return { minutes: 999, statusText: '未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+        if (tdx.stopStatus === 2) {
+          return { minutes: 999, statusText: '交管不停靠', badgeKind: 'due', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+        if (typeof tdx.estimateSec === 'number') {
+          const mins = Math.round(tdx.estimateSec / 60);
+          if (mins <= 1) {
+            return { minutes: mins, statusText: '進站中', badgeKind: 'arriving', isArriving: true, isAtStop: true, bus: matchingBus };
+          }
+          if (mins <= 3) {
+            return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'soon', isArriving: true, isAtStop: false, bus: matchingBus };
+          }
+          return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'countdown', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+        if (tdx.nextBusTime) {
+          return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: matchingBus };
+        }
+      }
+    }
+
+    // 2. 真實時刻表即時演算模式（對齊屏東縣官方動態網 ebus.pthg.gov.tw 規則）
+    if (state.dataMode === 'timetable') {
+      const nowMin = getNowMinutesOfDay();
+      const offsetMin = getStopOffsetMinutes(route, dir, stopIndex);
+      const timetable = route.directions[dir].timetable || [];
+      const activeDirBus = state.buses.find((b) => b.routeId === routeId && b.dir === dir) || null;
+      const fallbackBus =
+        activeDirBus ||
+        state.demoBuses.find((b) => b.routeId === routeId && b.dir === dir) ||
+        state.demoBuses.find((b) => b.routeId === routeId) ||
+        null;
+
+      if (timetable.length === 0) {
+        return { minutes: 999, statusText: '未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: fallbackBus };
+      }
+
+      // 找出下一個即將經過此站的班次（發車時間 + 到此站偏移 >= 目前時間 - 0.5 分）
+      let nextArrivalMin = null;
+      let isNextBusInTransit = false;
+      for (const depStr of timetable) {
+        const depMin = parseHHMMToMinutes(depStr);
+        const arrMin = depMin + offsetMin;
+        if (arrMin >= nowMin - 0.5) {
+          nextArrivalMin = arrMin;
+          isNextBusInTransit = nowMin >= depMin;
+          break;
+        }
+      }
+
+      if (nextArrivalMin === null) {
+        return {
+          minutes: 999,
+          statusText: '末班駛離',
+          badgeKind: 'due',
+          isArriving: false,
+          isAtStop: false,
+          bus: fallbackBus
+        };
+      }
+
+      const diffMin = nextArrivalMin - nowMin;
+      const rounded = Math.max(0, Math.round(diffMin));
+
+      if (diffMin <= 0.6 && isNextBusInTransit) {
+        return {
+          minutes: 0,
+          statusText: '進站中',
+          badgeKind: 'arriving',
+          isArriving: true,
+          isAtStop: true,
+          bus: activeDirBus || fallbackBus
+        };
+      }
+      if (diffMin <= 3 && isNextBusInTransit) {
+        return {
+          minutes: rounded,
+          statusText: `${rounded} 分`,
+          badgeKind: 'soon',
+          isArriving: true,
+          isAtStop: false,
+          bus: activeDirBus || fallbackBus
+        };
+      }
+      // 該班次已從總站發車且 60 分內會到站：顯示綠底倒數「X 分」；若尚未從總站發車或較遠：顯示官方時鐘「HH:MM」
+      if (isNextBusInTransit || diffMin <= 25) {
+        return {
+          minutes: rounded,
+          statusText: `${rounded} 分`,
+          badgeKind: 'countdown',
+          isArriving: false,
+          isAtStop: false,
+          bus: activeDirBus || fallbackBus
+        };
+      }
+      return {
+        minutes: rounded,
+        statusText: formatMinutesToHHMM(nextArrivalMin),
+        badgeKind: 'clock',
+        isArriving: false,
+        isAtStop: false,
+        bus: fallbackBus
+      };
+    }
+
+    // 3. 動態模擬展示模式
+    const dirBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
+    const minPerStop = route.minPerStop || (route.fareType === 'mileage' ? 2.5 : 1.7);
+
+    let bestBus = null;
+    let bestMinutes = Infinity;
+
+    dirBuses.forEach((bus) => {
+      const diffStops = stopIndex - bus.progress;
+      if (diffStops >= -0.15) {
+        const mins = Math.max(0, diffStops * minPerStop);
+        if (mins < bestMinutes) {
+          bestMinutes = mins;
+          bestBus = bus;
+        }
+      }
+    });
+
+    if (!bestBus) {
+      const fallbackMins = Math.round((route.headwayMinutes || 20) * 0.45);
+      return {
+        minutes: fallbackMins,
+        statusText: `${fallbackMins} 分`,
+        badgeKind: 'countdown',
+        isArriving: false,
+        isAtStop: false,
+        bus: dirBuses[0] || null,
+        betterNextBus: null
+      };
+    }
+
+    const rounded = Math.round(bestMinutes);
+    const isAtStop = bestMinutes < 0.4;
+    const isArriving = bestMinutes < 2.5;
+
+    let statusText = `${rounded} 分`;
+    let badgeKind = 'countdown';
+    if (isAtStop) {
+      statusText = '進站中';
+      badgeKind = 'arriving';
+    } else if (isArriving) {
+      statusText = `即將進站 (${rounded}分)`;
+      badgeKind = 'soon';
+    }
+
+    let betterNextBus = null;
+    if (getCrowdingInfo(bestBus.occupancy).level === 'crowded') {
+      const others = dirBuses
+        .filter((b) => b.id !== bestBus.id && stopIndex - b.progress > stopIndex - bestBus.progress)
+        .sort((a, b) => b.progress - a.progress);
+      if (others.length > 0) {
+        const alt = others[0];
+        const altMins = Math.round((stopIndex - alt.progress) * minPerStop);
+        if (getCrowdingInfo(alt.occupancy).level !== 'crowded') {
+          betterNextBus = {
+            plate: alt.plate,
+            minutes: altMins,
+            crowding: getCrowdingInfo(alt.occupancy)
+          };
+        }
+      }
+    }
+
+    return {
+      minutes: rounded,
+      statusText,
+      badgeKind,
+      isArriving,
+      isAtStop,
+      bus: bestBus,
+      betterNextBus
+    };
+  }
+
+  function submitCrowdReport(busId, level, note = '') {
+    const bus =
+      state.buses.find((b) => b.id === busId) ||
+      state.demoBuses.find((b) => b.id === busId);
+    if (!bus) return false;
+    const route = getRouteById(bus.routeId);
+    const mapOccupancy = { comfortable: 12, moderate: 26, crowded: 42 };
+    const nextOcc = mapOccupancy[level] ?? 24;
+
+    [state.buses, state.demoBuses, state.timetableBuses].forEach((pool) => {
+      const target = pool.find((b) => b.id === busId);
+      if (target) {
+        target.occupancy = nextOcc;
+        target.crowdingSource = 'crowd';
+        target.reportCount = (target.reportCount || 0) + 1;
+        target.lastUpdated = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      }
+    });
+
+    const dirLabel = route ? route.directions[bus.dir].label : bus.dir;
+    state.crowdReports.unshift({
+      id: `rep_${Date.now()}`,
+      routeNumber: bus.routeNumber,
+      plate: bus.plate,
+      dirLabel,
+      level,
+      note: note.trim() || `乘客即時回報：${getCrowdingInfo(nextOcc).label}`,
+      time: '剛剛'
+    });
+    if (state.crowdReports.length > 15) state.crowdReports.pop();
+
+    notify();
+    return true;
+  }
+
+  function updateBusFromEsp32(busId, estimatedPassengers) {
+    const occ = Math.max(0, Math.min(55, Math.round(estimatedPassengers)));
+    [state.buses, state.demoBuses, state.timetableBuses].forEach((pool) => {
+      const target = pool.find((b) => b.id === busId);
+      if (target) {
+        target.occupancy = occ;
+        target.crowdingSource = 'esp32';
+        target.lastUpdated = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      }
+    });
+    notify();
+  }
+
+  function findNearbyStops(lat, lng, radiusMeters = 500) {
+    const results = [];
+    Object.values(stops).forEach((stop) => {
+      const dist = Math.round(haversineMeters(lat, lng, stop.lat, stop.lng));
+      if (dist <= radiusMeters) {
+        const passing = [];
+        routes.forEach((route) => {
+          ['outbound', 'inbound'].forEach((dir) => {
+            const idx = route.directions[dir].stops.indexOf(stop.id);
+            if (idx !== -1 && idx < route.directions[dir].stops.length - 1) {
+              const eta = getStopEta(route.id, dir, idx);
+              passing.push({
+                route,
+                dir,
+                stopIndex: idx,
+                destination: route.directions[dir].destination,
+                eta
+              });
+            }
+          });
+        });
+        passing.sort((a, b) => (a.eta?.minutes ?? 999) - (b.eta?.minutes ?? 999));
+        results.push({ stop, distance: dist, passing });
+      }
+    });
+    results.sort((a, b) => a.distance - b.distance);
+    return results;
+  }
+
+  function toArray(v) {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') return [v];
+    return [];
+  }
+
+  function getApiUrl(path) {
+    return `${state.tdxConfig.apiBase || ''}${path}`;
+  }
+
+  function ensureTdxPolling() {
+    if (state.tdxTimer) return;
+    state.tdxTimer = setInterval(() => {
+      if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
+        if (state.tdxConfig.cloudMode) {
+          syncFromCloudLive(true);
+        } else {
+          syncTdxLive();
+        }
+      }
+    }, 20000);
+  }
+
+  function applyTdxPayload(json, isCloudMode = false) {
+    const nextEtaMap = {};
+    const allEtas = [...toArray(json.data?.cityEta), ...toArray(json.data?.interEta)];
+    allEtas.forEach((item) => {
+      const rName = item?.RouteName?.Zh_tw;
+      const dir = item?.Direction === 1 ? 'inbound' : 'outbound';
+      const sName = normalizeStopName(item?.StopName?.Zh_tw);
+      if (!rName || !sName) return;
+      let nextTime = null;
+      if (item.NextBusTime) {
+        const dt = new Date(item.NextBusTime);
+        if (!Number.isNaN(dt.getTime())) {
+          nextTime = dt.toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
+        }
+      }
+      const plate = item.PlateNumb && item.PlateNumb !== '-1' ? item.PlateNumb : '';
+      nextEtaMap[`${rName}|${dir}|${sName}`] = {
+        stopStatus: item.StopStatus,
+        estimateSec: typeof item.EstimateTime === 'number' ? item.EstimateTime : null,
+        nextBusTime: nextTime,
+        plate,
+        updateTime: item.UpdateTime
+      };
+    });
+
+    const nextTdxBuses = [];
+    const seenPlates = new Set();
+    const allBusPos = [...toArray(json.data?.cityBus), ...toArray(json.data?.interBus)];
+    allBusPos.forEach((b) => {
+      const rName = b?.RouteName?.Zh_tw;
+      const route = routes.find((r) => r.number === rName);
+      if (!route || !b?.BusPosition || !b?.PlateNumb || seenPlates.has(b.PlateNumb)) return;
+      seenPlates.add(b.PlateNumb);
+      const dir = b.Direction === 1 ? 'inbound' : 'outbound';
+      const stopIds = route.directions[dir].stops;
+
+      // 依 GPS 座標找最接近站點以推算時間軸位置
+      let nearestIdx = 0;
+      let nearestDist = Infinity;
+      stopIds.forEach((sid, idx) => {
+        const s = stops[sid];
+        if (!s) return;
+        const d = haversineMeters(b.BusPosition.PositionLat, b.BusPosition.PositionLon, s.lat, s.lng);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestIdx = idx;
+        }
+      });
+
+      nextTdxBuses.push({
+        id: `${route.id}_${b.PlateNumb}`,
+        routeId: route.id,
+        routeNumber: route.number,
+        plate: b.PlateNumb,
+        dir,
+        progress: nearestIdx,
+        hasRealCoords: true,
+        lat: b.BusPosition.PositionLat,
+        lng: b.BusPosition.PositionLon,
+        angle: b.Azimuth || 0,
+        occupancy: 18,
+        crowdingSource: 'official',
+        reportCount: 0,
+        lastUpdated: json.fetchedAt || new Date().toLocaleTimeString('zh-TW', { hour12: false })
+      });
+    });
+
+    if (allEtas.length === 0 && Array.isArray(json.errors) && json.errors.length > 0) {
+      throw new Error(json.errors[0]);
+    }
+
+    state.tdxEtaMap = nextEtaMap;
+    state.tdxBuses = nextTdxBuses;
+    state.tdxConfig.enabled = true;
+    state.tdxConfig.cloudMode = isCloudMode;
+    state.dataMode = 'tdx';
+    state.tdxConfig.lastSyncTime = json.fetchedAt || new Date().toLocaleTimeString('zh-TW', { hour12: false });
+    const modeLabel = isCloudMode ? '雲端環境變數自動連線' : '手動金鑰測試連線';
+    state.tdxConfig.lastSyncStatus = `已連線官方 TDX 即時模式（${modeLabel}｜更新 ${allEtas.length} 筆站點預估、${nextTdxBuses.length} 台實車 GPS）`;
+
+    ensureTdxPolling();
+    syncActiveBusPool();
+    notify();
+    return { ok: true, message: state.tdxConfig.lastSyncStatus };
+  }
+
+  // 自動向雲端後端 GET /api/tdx/live 取得即時資料（使用伺服器環境變數，前端完全不碰金鑰）
+  async function syncFromCloudLive(silent = false) {
+    if (window.location.protocol === 'file:') {
+      return { ok: false, configured: false, message: '目前為本機 file:// 開啟模式' };
+    }
+
+    try {
+      const res = await fetch(getApiUrl('/api/tdx/live'), { method: 'GET' });
+      if (!res.ok) {
+        if (!silent && res.status !== 404) {
+          state.tdxConfig.lastSyncStatus = `雲端代理暫時異常 (HTTP ${res.status})，維持本地即時時刻表模式`;
+          notify();
+        }
+        return { ok: false, configured: false, message: state.tdxConfig.lastSyncStatus };
+      }
+
+      const json = await res.json();
+      if (!json.configured) {
+        // 尚未設定雲端環境變數，靜默保持「真實時刻」模式
+        state.tdxConfig.cloudMode = false;
+        return { ok: false, configured: false, message: json.error || '雲端尚未設定環境變數' };
+      }
+      if (!json.ok) {
+        throw new Error(json.error || 'TDX 資料取得失敗');
+      }
+
+      return applyTdxPayload(json, true);
+    } catch (err) {
+      if (!silent) {
+        state.tdxConfig.lastSyncStatus = `雲端 TDX 連線失敗（${err.message}），已維持本地即時時刻表模式`;
+        notify();
+      }
+      return { ok: false, configured: true, message: err.message };
+    }
+  }
+
+  // 透過 /api/tdx/proxy 無 CORS 限制抓取官方 TDX 屏東市區＋公路客運即時資料（優先使用雲端環境變數）
+  async function syncTdxLive(clientId, clientSecret) {
+    const cid = (clientId ?? state.tdxConfig.clientId).trim();
+    const csec = (clientSecret ?? state.tdxConfig.clientSecret).trim();
+    state.tdxConfig.clientId = cid;
+    state.tdxConfig.clientSecret = csec;
+
+    // 若使用者未填寫金鑰，自動嘗試雲端環境變數端點
+    if (!cid || !csec) {
+      const cloudRes = await syncFromCloudLive(false);
+      if (cloudRes.ok) return cloudRes;
+
+      state.tdxConfig.enabled = false;
+      state.tdxConfig.cloudMode = false;
+      state.tdxConfig.lastSyncStatus = cloudRes.configured
+        ? `雲端 TDX 連線失敗（${cloudRes.message}）`
+        : '未填寫金鑰且雲端尚未設定環境變數，目前使用本地即時時刻表模式';
+      notify();
+      return { ok: false, message: state.tdxConfig.lastSyncStatus };
+    }
+
+    try {
+      const targetRoutes = ['505', '506', '509', '516', '8201', '8227', '8239', '9189'];
+      const odataOrFilter = encodeURIComponent(
+        targetRoutes.map((r) => `RouteName/Zh_tw eq '${r}'`).join(' or ')
+      );
+
+      const res = await fetch(getApiUrl('/api/tdx/proxy'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: cid,
+          clientSecret: csec,
+          endpoints: [
+            {
+              key: 'cityEta',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/PingtungCounty?$filter=${odataOrFilter}&$format=JSON`
+            },
+            {
+              key: 'interEta',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/InterCity?$filter=${odataOrFilter}&$format=JSON`
+            },
+            {
+              key: 'cityBus',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/PingtungCounty?$filter=${odataOrFilter}&$format=JSON`
+            },
+            {
+              key: 'interBus',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/InterCity?$filter=${odataOrFilter}&$format=JSON`
+            }
+          ]
+        })
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+
+      return applyTdxPayload(json, false);
+    } catch (err) {
+      state.tdxConfig.enabled = false;
+      state.tdxConfig.cloudMode = false;
+      state.tdxConfig.lastSyncStatus = `TDX 連線失敗（${err.message}），已降級為本地即時時刻表模式`;
+      notify();
+      return { ok: false, message: state.tdxConfig.lastSyncStatus };
+    }
+  }
+
+  function setDataMode(mode) {
+    if (mode === 'tdx' && !state.tdxConfig.enabled) {
+      return false;
+    }
+    state.dataMode = mode;
+    if (mode === 'timetable') rebuildTimetableBuses();
+    syncActiveBusPool();
+    notify();
+    return true;
+  }
+
+  function setPaused(paused) {
+    state.paused = paused;
+    notify();
+  }
+
+  function setSpeedMultiplier(mult) {
+    state.speedMultiplier = mult;
+    notify();
+  }
+
+  function subscribe(fn) {
+    state.listeners.add(fn);
+    return () => state.listeners.delete(fn);
+  }
+
+  function notify() {
+    state.listeners.forEach((fn) => fn());
+  }
+
+  init();
+
+  return {
+    state,
+    tick,
+    getRouteById,
+    getStopOffsetMinutes,
+    getCrowdingInfo,
+    getSourceBadge,
+    getStopEta,
+    submitCrowdReport,
+    updateBusFromEsp32,
+    findNearbyStops,
+    haversineMeters,
+    testAndSyncTdx: syncTdxLive,
+    tryAutoConnectCloudTdx: () => syncFromCloudLive(true),
+    setDataMode,
+    setPaused,
+    setSpeedMultiplier,
+    subscribe
+  };
+})();

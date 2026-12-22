@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>屏東公車通 - 即時動態與智慧擁擠度 APP</title>
+  <meta name="theme-color" content="#0077B6" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/jpeg" href="assets/app-icon.jpg" />
+  <link rel="apple-touch-icon" href="assets/app-icon.jpg" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- 選用載入 Leaflet（若離線或無法連線 CDN，App 會自動無縫切換至內建互動向量地圖） -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 頂部品牌導覽列 -->
+    <header class="app-header">
+      <div class="brand-left">
+        <img src="assets/app-icon.jpg" alt="屏東公車通圖示" class="brand-logo" />
+        <div class="brand-text">
+          <h1>屏東公車通</h1>
+          <span>即時動態 • 擁擠回報 • ESP32 AIoT</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="toggleFontBtn" class="header-icon-btn" title="切換大字體模式">A+</button>
+        <button id="toggleThemeBtn" class="header-icon-btn" title="切換深淺色主題">🌙</button>
+        <button id="openSettingsBtn" class="header-icon-btn" title="TDX API 與架構設定">⚙️</button>
+      </div>
+    </header>
+
+    <!-- 即時模式與模擬控制膠囊列 -->
+    <div class="sim-control-bar">
+      <div class="sim-status-left">
+        <span class="live-beacon"></span>
+        <span id="simClockText">真實時刻運轉中</span>
+      </div>
+      <div class="sim-controls-right">
+        <button id="btnModeTimetable" class="sim-btn active" title="依台灣目前時間與官方時刻表推算">🕒 真實時刻</button>
+        <button id="btnModeDemo" class="sim-btn" title="連續動畫演示(夜間亦可看公車移動)">🎮 模擬展示</button>
+        <button id="btnModeTdx" class="sim-btn" title="使用 TDX 官方即時 API">🌐 TDX</button>
+        <span id="demoSpeedGroup" class="demo-speed-group" style="display:none;">
+          <button id="simPauseBtn" class="sim-btn">⏸</button>
+          <button class="sim-btn active" data-sim-speed="1">1x</button>
+          <button class="sim-btn" data-sim-speed="3">3x</button>
+          <button class="sim-btn" data-sim-speed="6">6x</button>
+        </span>
+      </div>
+    </div>
+
+    <!-- 主內容捲動區 -->
+    <main class="app-main" id="appMain">
+      <div id="appViewRoot"></div>
+    </main>
+
+    <!-- 底部 App 導覽分頁列（依對話規劃之 5 大核心功能配置） -->
+    <nav class="bottom-nav" aria-label="主功能選單">
+      <button class="nav-tab-btn active" data-tab="routes">
+        <span class="nav-icon">🚌</span>
+        <span class="nav-label">即時路線</span>
+      </button>
+      <button class="nav-tab-btn" data-tab="nearby">
+        <span class="nav-icon">📍</span>
+        <span class="nav-label">附近站牌</span>
+      </button>
+      <button class="nav-tab-btn" data-tab="planner">
+        <span class="nav-icon">🧭</span>
+        <span class="nav-label">起訖規劃</span>
+      </button>
+      <button class="nav-tab-btn" data-tab="crowding">
+        <span class="nav-icon">👥</span>
+        <span class="nav-label">擁擠/感測</span>
+      </button>
+      <button class="nav-tab-btn" data-tab="favorites">
+        <span class="nav-icon">⭐</span>
+        <span class="nav-label">我的最愛</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 路線當日時刻表彈窗 -->
+  <div class="modal-backdrop" id="timetableModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="timetableModalTitle">📅 當日時刻表</h3>
+        <button class="modal-close-btn" id="closeTimetableModalBtn">✕</button>
+      </div>
+      <div class="modal-body" id="timetableModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 乘客快速回報擁擠度彈窗 -->
+  <div class="modal-backdrop" id="reportModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>🙋 回報車內擁擠程度</h3>
+        <button class="modal-close-btn" id="closeReportModalBtn">✕</button>
+      </div>
+      <div class="modal-body" id="reportModalBody"></div>
+    </div>
+  </div>
+
+  <!-- TDX API 串接與系統開發藍圖彈窗 -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>⚙️ TDX API 串接與系統藍圖</h3>
+        <button class="modal-close-btn" id="closeSettingsModalBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h4>1. 交通部 TDX 屏東公車 API 串接（雲端環境變數優先）</h4>
+          <p class="hint-text">部署至 <b>Cloudflare Workers</b> 或 <b>Vercel</b> 並設定 <code>TDX_CLIENT_ID</code> / <code>TDX_CLIENT_SECRET</code> 環境變數後，所有使用者打開網頁就會<b>自動連線即時動態</b>，免開電腦也不用自己輸入金鑰。下方欄位僅供本機手動測試使用。</p>
+          <div class="form-row">
+            <label for="tdxClientIdInput">TDX Client ID（選填測試）</label>
+            <input id="tdxClientIdInput" class="text-input plain" type="text" placeholder="留空即自動嘗試雲端環境變數" />
+          </div>
+          <div class="form-row">
+            <label for="tdxClientSecretInput">TDX Client Secret（選填測試）</label>
+            <input id="tdxClientSecretInput" class="text-input plain" type="password" placeholder="留空即自動嘗試雲端環境變數" />
+          </div>
+          <button id="btnTestTdx" class="btn-primary-full">🔗 測試並同步 TDX 屏東資料</button>
+          <p id="tdxSyncStatusText" class="tdx-status-note"></p>
+        </div>
+
+        <div class="settings-section">
+          <h4>2. 本 App 對應之 TDX API 端點清單</h4>
+          <ul class="api-doc-list">
+            <li><code>EstimatedTimeOfArrival/City/PingtungCounty</code> — 各站牌預估到站秒數</li>
+            <li><code>RealTimeByFrequency/City/PingtungCounty</code> — 公車 GPS 座標與方位角 (Angle)</li>
+            <li><code>RealTimeNearStop/City/PingtungCounty</code> — 即將進站/離站動態</li>
+            <li><code>StopOfRoute/City/PingtungCounty</code> — 去程/返程站序與站牌座標</li>
+          </ul>
+        </div>
+
+        <div class="settings-section">
+          <h4>3. 開發順序與技術亮點（MVP 四階段）</h4>
+          <ol class="mvp-roadmap-list">
+            <li><b>第一階段：</b>輸入公車號查動態（505/506/509/516/8201/8227/8239/9189）＋ 我的最愛 LocalStorage</li>
+            <li><b>第二階段：</b>GPS 附近站牌定位（Haversine 距離計算 ＋ 熱點模擬）</li>
+            <li><b>第三階段：</b>混合式擁擠度（官方 + 群眾回報 + ESP32 Wi-Fi/BLE 濾波實驗室）</li>
+            <li><b>第四階段：</b>起訖點路線規劃（直達＋一次轉乘演算法 ＋ 票價試算 ＋ 避開擁擠建議）</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知氣泡 -->
+  <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
+
+  <!-- 模組化腳本依序載入 -->
+  <script src="js/data/pingtung-buses.js"></script>
+  <script src="js/engine/bus-simulator.js"></script>
+  <script src="js/engine/esp32-lab.js"></script>
+  <script src="js/engine/route-planner.js"></script>
+  <script src="js/views/route-view.js"></script>
+  <script src="js/views/nearby-view.js"></script>
+  <script src="js/views/planner-view.js"></script>
+  <script src="js/views/crowding-lab-view.js"></script>
+  <script src="js/views/favorites-view.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

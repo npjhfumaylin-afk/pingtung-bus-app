@@ -1,0 +1,18 @@
+name = "pingtung-bus-app"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# 將前端靜態網頁與雲端 TDX 代理 API 部署在同一個網址，零 CORS 問題
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# 請勿將真實金鑰寫在這個檔案裡！
+# 部署後請到 Cloudflare Dashboard → Workers → pingtung-bus-app → Settings → Variables and Secrets
+# 新增以下兩個 Secret：
+#   TDX_CLIENT_ID
+#   TDX_CLIENT_SECRET
+# 或使用指令：
+#   npx wrangler secret put TDX_CLIENT_ID
+#   npx wrangler secret put TDX_CLIENT_SECRET

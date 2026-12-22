@@ -1,0 +1,17 @@
+{
+  "name": "屏東公車通 - 智慧擁擠度即時動態",
+  "short_name": "屏東公車通",
+  "description": "屏東公車即時動態、雙模式行駛動畫、混合式車內擁擠度回報與 ESP32 感測模擬、GPS 附近站牌與起訖點票價規劃。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0A2540",
+  "theme_color": "#0077B6",
+  "icons": [
+    {
+      "src": "assets/app-icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

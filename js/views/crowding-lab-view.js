@@ -1,0 +1,454 @@
+/**
+ * 功能 5：混合式公車擁擠度中心（群眾回報即時牆 + ESP32 被動式無線訊號偵測實驗室）
+ * 對應對話第二段與 MVP 第三階段核心亮點
+ */
+
+window.CrowdingLabView = (() => {
+  const { routes } = window.PINGTUNG_DATA;
+
+  const localState = {
+    subTab: 'crowd', // 'crowd' | 'esp32'
+    selectedBusId: '509_EAL-0958',
+    noteInput: ''
+  };
+
+  function render(container) {
+    container.innerHTML = `
+      <div class="section-stack">
+        <div class="hero-search-card">
+          <div class="card-title-row">
+            <h2>👥 車內擁擠度與 AIoT 感測中心</h2>
+            <span class="pill-badge pill-orange">MVP 第三階段亮點</span>
+          </div>
+          <p class="card-subtitle">
+            採用混合模式：結合官方回傳、乘客群眾回報與車載 ESP32 Wi-Fi/BLE 訊號偵測，解決非六都公車缺乏即時擁擠度欄位的痛點。
+          </p>
+          <div class="segmented-control" id="crowdingSubTab">
+            <button class="seg-btn ${localState.subTab === 'crowd' ? 'active' : ''}" data-subtab="crowd">
+              🙋 乘客即時回報
+            </button>
+            <button class="seg-btn ${localState.subTab === 'esp32' ? 'active' : ''}" data-subtab="esp32">
+              📡 ESP32 訊號偵測實驗室
+            </button>
+          </div>
+        </div>
+
+        <div id="crowdingSubContent">
+          ${localState.subTab === 'crowd' ? renderCrowdReportTabHtml() : renderEsp32LabTabHtml()}
+        </div>
+      </div>
+    `;
+
+    bindEvents(container);
+  }
+
+  function renderCrowdReportTabHtml() {
+    const buses = window.BusSimulator.state.buses;
+    const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
+    const reports = window.BusSimulator.state.crowdReports;
+
+    return `
+      <div class="section-stack">
+        <!-- 快速回報卡 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>✍️ 我正在搭車 — 立即回報擁擠度</h3>
+          </div>
+          <div class="form-row">
+            <label for="reportBusSelect">選擇您搭乘的班次：</label>
+            <select id="reportBusSelect" class="select-input">
+              ${buses
+                .map((b) => {
+                  const r = window.BusSimulator.getRouteById(b.routeId);
+                  const dirLabel = r?.directions[b.dir]?.label || b.dir;
+                  const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+                  return `<option value="${b.id}" ${b.id === selectedBus.id ? 'selected' : ''}>
+                    ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.icon} ${c.shortLabel}
+                  </option>`;
+                })
+                .join('')}
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label for="reportNoteInput">補充車況（選填，例如：冷氣強、有大件行李）：</label>
+            <input id="reportNoteInput" class="text-input plain" type="text" placeholder="例如：剛過屏東大學，還有靠窗座位" value="${escapeHtml(localState.noteInput)}" />
+          </div>
+
+          <div class="crowd-action-grid">
+            <button class="crowd-vote-btn vote-comfortable" data-vote="comfortable">
+              <span class="vote-emoji">🟢</span>
+              <strong>有座位 / 寬敞</strong>
+              <small>約 0–18 人</small>
+            </button>
+            <button class="crowd-vote-btn vote-moderate" data-vote="moderate">
+              <span class="vote-emoji">🟡</span>
+              <strong>微擠 / 有站位</strong>
+              <small>約 19–35 人</small>
+            </button>
+            <button class="crowd-vote-btn vote-crowded" data-vote="crowded">
+              <span class="vote-emoji">🔴</span>
+              <strong>客滿 / 擠不上</strong>
+              <small>36 人以上</small>
+            </button>
+          </div>
+        </div>
+
+        <!-- 全路網各車即時擁擠總覽 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>🚍 全線車輛即時擁擠度一覽</h3>
+            <span class="count-badge">${buses.length} 台</span>
+          </div>
+          <div class="bus-status-grid" id="allBusCrowdGrid">
+            ${buses
+              .map((b) => {
+                const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+                const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
+                return `
+                  <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
+                    <div class="bms-top">
+                      <span class="bms-route">${b.routeNumber} 路</span>
+                      <span class="bms-plate">${b.plate}</span>
+                    </div>
+                    <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong> (~${b.occupancy}人)</div>
+                    <div class="bms-src">${src}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <!-- 最新群眾回報動態流 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>💬 最新乘客回報紀錄</h3>
+          </div>
+          <div class="reports-feed" id="reportsFeedList">
+            ${reports
+              .map((rep) => {
+                const cls =
+                  rep.level === 'comfortable'
+                    ? 'crowd-comfortable'
+                    : rep.level === 'moderate'
+                    ? 'crowd-moderate'
+                    : 'crowd-crowded';
+                const icon = rep.level === 'comfortable' ? '🟢' : rep.level === 'moderate' ? '🟡' : '🔴';
+                return `
+                  <div class="report-feed-item">
+                    <div class="rf-left">
+                      <span class="crowd-pill ${cls}">${icon} ${rep.routeNumber}路 (${rep.plate})</span>
+                      <span class="rf-dir">${rep.dirLabel}</span>
+                      <p class="rf-note">${escapeHtml(rep.note)}</p>
+                    </div>
+                    <span class="rf-time">${rep.time}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderEsp32LabTabHtml() {
+    const lab = window.Esp32Lab;
+    const res = lab.analyze();
+    const st = lab.labState;
+
+    return `
+      <div class="section-stack">
+        <div class="panel-card esp-hero-card">
+          <div class="panel-header">
+            <h3>📡 ESP32 被動式 Wi-Fi / BLE 偵測模擬器</h3>
+            <span class="pill-badge pill-info">同步至 509 路 EAL-0958</span>
+          </div>
+          <p class="card-subtitle">
+            實測對話中「用手機訊號數量推算車上人數」的三大濾波與校正演算法：調整下方門檻，觀察如何過濾車外機車騎士並即時改變 509 路擁擠狀態！
+          </p>
+
+          <!-- 情境切換 -->
+          <div class="form-row">
+            <label>模擬路況情境：</label>
+            <div class="chip-row" id="espScenarioChips">
+              <button class="chip-btn compact ${st.scenario === 'rush_hour' ? 'active' : ''}" data-sc="rush_hour">🔥 屏科大早八尖峰</button>
+              <button class="chip-btn compact ${st.scenario === 'traffic_light' ? 'active' : ''}" data-sc="traffic_light">🚦 停等紅燈(大量機車干擾)</button>
+              <button class="chip-btn compact ${st.scenario === 'off_peak' ? 'active' : ''}" data-sc="off_peak">🍃 離峰時段</button>
+            </div>
+          </div>
+
+          <!-- 濾波與校正參數滑桿 -->
+          <div class="slider-grid">
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <span>1️⃣ RSSI 隱形圍牆門檻</span>
+                <strong id="valRssi">${st.rssiThreshold} dBm</strong>
+              </div>
+              <input id="sliderRssi" type="range" min="-85" max="-45" step="1" value="${st.rssiThreshold}" />
+              <small>越接近 0 代表訊號越強、越靠近車內感測器（建議 -65 dBm）</small>
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <span>2️⃣ 時間持續性過濾（剔除閃現路人）</span>
+                <strong id="valDur">${st.minDurationSec} 秒</strong>
+              </div>
+              <input id="sliderDur" type="range" min="5" max="120" step="5" value="${st.minDurationSec}" />
+              <small>路邊行人僅出現 3–15 秒，真乘客通常持續 > 60 秒</small>
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <span>3️⃣ 一人多機與隨機 MAC 折減係數</span>
+                <strong id="valMac">${st.randomMacPenalty}</strong>
+              </div>
+              <input id="sliderMac" type="range" min="0.5" max="1.0" step="0.05" value="${st.randomMacPenalty}" />
+              <small>抵銷「手機＋手錶」一人多機與隨機 MAC 換碼重算</small>
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <span>4️⃣ 線性校正斜率 a（人數 ≈ a×訊號 + b）</span>
+                <strong id="valSlope">a = ${st.slopeA} (b = ${st.interceptB})</strong>
+              </div>
+              <input id="sliderSlope" type="range" min="0.5" max="1.2" step="0.02" value="${st.slopeA}" />
+              <small>依人工盤點迴歸校正後的真實人數換算比例</small>
+            </div>
+          </div>
+
+          <!-- 即時推算管線儀表板 -->
+          <div class="esp-pipeline-box" id="espPipelineBox">
+            ${renderEspPipelineHtml(res)}
+          </div>
+        </div>
+
+        <!-- 封包過濾明細表 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>🔍 封包即時過濾樣本（RSSI ＋ 持續秒數）</h3>
+          </div>
+          <div class="packet-table-wrap" id="espPacketTableWrap">
+            ${renderPacketTableHtml(res)}
+          </div>
+        </div>
+
+        <!-- ESP32 Arduino C++ 程式碼卡片 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>💻 ESP32 / Arduino C++ 混雜模式範例邏輯</h3>
+            <button class="btn-outline-xs" id="copyEspCodeBtn">📋 複製程式碼</button>
+          </div>
+          <pre class="code-block"><code>${escapeHtml(lab.esp32ArduinoSnippet)}</code></pre>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderEspPipelineHtml(res) {
+    return `
+      <div class="pipeline-steps">
+        <div class="pipe-node">
+          <span class="pipe-label">原始偵測封包</span>
+          <strong class="pipe-val">${res.totalRaw}</strong>
+        </div>
+        <div class="pipe-arrow">➜</div>
+        <div class="pipe-node">
+          <span class="pipe-label">RSSI 圍牆保留</span>
+          <strong class="pipe-val">${res.afterRssiCount}</strong>
+        </div>
+        <div class="pipe-arrow">➜</div>
+        <div class="pipe-node">
+          <span class="pipe-label">持續性保留</span>
+          <strong class="pipe-val">${res.afterDurationCount}</strong>
+        </div>
+        <div class="pipe-arrow">➜</div>
+        <div class="pipe-node result ${res.crowding.colorClass}">
+          <span class="pipe-label">校正推算乘客數</span>
+          <strong class="pipe-val">${res.estimatedPassengers} 人</strong>
+          <small>${res.crowding.icon} ${res.crowding.shortLabel}</small>
+        </div>
+      </div>
+      <div class="esp-filter-summary">
+        已成功濾除 <strong>${res.filteredOutCount}</strong> 個車外行人/機車與短暫閃現雜訊；有效訊號數 S = ${res.effectiveSignals}
+      </div>
+    `;
+  }
+
+  function renderPacketTableHtml(res) {
+    return `
+      <table class="packet-table">
+        <thead>
+          <tr>
+            <th>MAC 位址</th>
+            <th>來源類型</th>
+            <th>RSSI</th>
+            <th>停留時間</th>
+            <th>判定結果</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${res.samplePackets
+            .map(
+              (p) => `
+            <tr class="${p.kept ? 'row-kept' : 'row-dropped'}">
+              <td><code>${p.mac}</code></td>
+              <td>${p.category}</td>
+              <td>${p.rssi} dBm</td>
+              <td>${p.durationSec} 秒</td>
+              <td>${p.kept ? '<span class="tag-kept">✓ 車內乘客</span>' : '<span class="tag-drop">✕ 濾除雜訊</span>'}</td>
+            </tr>
+          `
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  function bindEvents(container) {
+    container.querySelectorAll('#crowdingSubTab .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        localState.subTab = btn.dataset.subtab;
+        render(container);
+      });
+    });
+
+    if (localState.subTab === 'crowd') {
+      const sel = container.querySelector('#reportBusSelect');
+      if (sel) {
+        sel.addEventListener('change', (e) => {
+          localState.selectedBusId = e.target.value;
+        });
+      }
+      const noteEl = container.querySelector('#reportNoteInput');
+      if (noteEl) {
+        noteEl.addEventListener('input', (e) => {
+          localState.noteInput = e.target.value;
+        });
+      }
+
+      container.querySelectorAll('.crowd-vote-btn[data-vote]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const busId = container.querySelector('#reportBusSelect')?.value || localState.selectedBusId;
+          const level = btn.dataset.vote;
+          const ok = window.BusSimulator.submitCrowdReport(busId, level, localState.noteInput);
+          if (ok) {
+            localState.noteInput = '';
+            window.AppStore.showToast('感謝回報！已即時更新該班車的擁擠度標籤 🎉');
+            render(container);
+          }
+        });
+      });
+
+      container.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
+        card.addEventListener('click', () => {
+          window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
+        });
+      });
+    } else {
+      // ESP32 Lab events
+      container.querySelectorAll('#espScenarioChips .chip-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          window.Esp32Lab.setScenario(btn.dataset.sc);
+          render(container);
+        });
+      });
+
+      const refreshLabNumbers = () => {
+        const res = window.Esp32Lab.syncToBus();
+        const pipe = container.querySelector('#espPipelineBox');
+        const tbl = container.querySelector('#espPacketTableWrap');
+        if (pipe) pipe.innerHTML = renderEspPipelineHtml(res);
+        if (tbl) tbl.innerHTML = renderPacketTableHtml(res);
+      };
+
+      const sRssi = container.querySelector('#sliderRssi');
+      if (sRssi) {
+        sRssi.addEventListener('input', (e) => {
+          const v = Number(e.target.value);
+          container.querySelector('#valRssi').textContent = `${v} dBm`;
+          window.Esp32Lab.updateParams({ rssiThreshold: v });
+          refreshLabNumbers();
+        });
+      }
+
+      const sDur = container.querySelector('#sliderDur');
+      if (sDur) {
+        sDur.addEventListener('input', (e) => {
+          const v = Number(e.target.value);
+          container.querySelector('#valDur').textContent = `${v} 秒`;
+          window.Esp32Lab.updateParams({ minDurationSec: v });
+          refreshLabNumbers();
+        });
+      }
+
+      const sMac = container.querySelector('#sliderMac');
+      if (sMac) {
+        sMac.addEventListener('input', (e) => {
+          const v = Number(e.target.value);
+          container.querySelector('#valMac').textContent = `${v}`;
+          window.Esp32Lab.updateParams({ randomMacPenalty: v });
+          refreshLabNumbers();
+        });
+      }
+
+      const sSlope = container.querySelector('#sliderSlope');
+      if (sSlope) {
+        sSlope.addEventListener('input', (e) => {
+          const v = Number(e.target.value);
+          container.querySelector('#valSlope').textContent = `a = ${v} (b = ${window.Esp32Lab.labState.interceptB})`;
+          window.Esp32Lab.updateParams({ slopeA: v });
+          refreshLabNumbers();
+        });
+      }
+
+      const copyBtn = container.querySelector('#copyEspCodeBtn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(window.Esp32Lab.esp32ArduinoSnippet);
+            window.AppStore.showToast('已複製 ESP32 C++ 偵測範例碼！');
+          } catch {
+            window.AppStore.showToast('請手動選取下方程式碼複製');
+          }
+        });
+      }
+    }
+  }
+
+  function updateLive(container) {
+    if (localState.subTab !== 'crowd') return;
+    const grid = container.querySelector('#allBusCrowdGrid');
+    if (grid) {
+      grid.innerHTML = window.BusSimulator.state.buses
+        .map((b) => {
+          const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+          const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
+          return `
+            <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
+              <div class="bms-top">
+                <span class="bms-route">${b.routeNumber} 路</span>
+                <span class="bms-plate">${b.plate}</span>
+              </div>
+              <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong> (~${b.occupancy}人)</div>
+              <div class="bms-src">${src}</div>
+            </div>
+          `;
+        })
+        .join('');
+      grid.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
+        card.addEventListener('click', () => {
+          window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
+        });
+      });
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  return { render, updateLive };
+})();

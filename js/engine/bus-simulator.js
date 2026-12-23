@@ -16,6 +16,8 @@ window.BusSimulator = (() => {
     timetableBuses: [], // 依真實時刻表推算目前在途車輛
     tdxBuses: [], // TDX 回傳真實車輛
     tdxEtaMap: {}, // key: `${routeNum}|${dir}|${stopNameNormalized}` -> { statusCode, minutes, nextBusTime, plate, updateTime }
+    tdxScheduleMap: {}, // key: `${routeNum}|${dir}` -> ["06:21", "07:05", ...] (當日發車時刻表)
+    tdxScheduleRequested: new Set(),
     crowdReports: [],
     listeners: new Set(),
     tdxTimer: null,
@@ -503,10 +505,11 @@ window.BusSimulator = (() => {
           }
           return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'countdown', isArriving: false, isAtStop: false, bus: matchingBus };
         }
-        // 2. StopStatus === 1（尚未發車／車已開走等下一班）
+        // 2. StopStatus === 1（尚未發車／車已開走等下一班：優先 TDX NextBusTime，若缺則退回 TDX Schedule 下一班發車時間）
         if (tdx.stopStatus === 1) {
-          if (tdx.nextBusTime) {
-            return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
+          const fallbackNext = tdx.nextBusTime || findNextDepartureFromSchedule(route, dir);
+          if (fallbackNext) {
+            return { minutes: 90, statusText: fallbackNext, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
           }
           return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
         }
@@ -968,22 +971,78 @@ window.BusSimulator = (() => {
     }
   }
 
+  function findNextDepartureFromSchedule(route, dir) {
+    if (!route) return null;
+    const nowStr = (() => {
+      try {
+        return new Date().toLocaleTimeString('zh-TW', {
+          timeZone: 'Asia/Taipei',
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      } catch {
+        const d = new Date();
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      }
+    })();
+    const keys = [`${route.number}|${dir}`];
+    if (route.parentRoute && route.parentRoute !== route.number) {
+      keys.push(`${route.parentRoute}|${dir}`);
+    }
+    for (const k of keys) {
+      const list = state.tdxScheduleMap[k];
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const nextDep = list.find((t) => t >= nowStr);
+      if (nextDep) return nextDep;
+    }
+    return null;
+  }
+
+  async function fetchRouteSchedule(routeNumber, tdxType = 'InterCity') {
+    if (!routeNumber || window.location.protocol === 'file:') return;
+    const reqKey = `${tdxType}:${routeNumber}`;
+    if (state.tdxScheduleRequested.has(reqKey)) return;
+    state.tdxScheduleRequested.add(reqKey);
+    try {
+      const url = getApiUrl(
+        `/api/tdx/route-schedule?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(routeNumber)}`
+      );
+      const res = await fetch(url, { method: 'GET' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json.ok || !Array.isArray(json.schedules)) return;
+      json.schedules.forEach((sc) => {
+        const dirKey = Number(sc.direction) === 1 ? 'inbound' : 'outbound';
+        const deps = toArray(sc.departures).map(String).filter(Boolean).sort();
+        if (deps.length > 0) {
+          state.tdxScheduleMap[`${sc.subRoute}|${dirKey}`] = deps;
+        }
+      });
+      notify();
+    } catch {
+      // ignore schedule fetch failure
+    }
+  }
+
   function selectActiveDetailRoute(route) {
     if (!route) {
       state.activeDetailRoute = null;
       return;
     }
+    const baseNum = route.parentRoute || route.number;
+    const tdxType = route.tdxType || 'City';
     state.activeDetailRoute = {
       number: route.number,
-      parentRoute: route.parentRoute || route.number,
-      tdxType: route.tdxType || 'City'
+      parentRoute: baseNum,
+      tdxType
     };
-    if (
-      state.dataMode === 'tdx' &&
-      route.tdxType === 'InterCity'
-    ) {
-      // 即使雲端初始化尚未完成也直接按需抓取，避免點進 InterCity 路線時一直顯示暫無資料
-      fetchSingleRouteLive(route.parentRoute || route.number, 'InterCity');
+    if (state.dataMode === 'tdx') {
+      if (tdxType === 'InterCity') {
+        fetchSingleRouteLive(baseNum, 'InterCity');
+      }
+      // 預載當日班次表（後端快取 6 小時），當 StopStatus===1 且 TDX 未提供 NextBusTime 時補顯示下一班時間
+      fetchRouteSchedule(baseNum, tdxType);
     }
   }
 

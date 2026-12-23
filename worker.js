@@ -20,6 +20,7 @@ const LIVE_CACHE_TTL_MS = 20_000;
 const ROUTES_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STOPS_CACHE_TTL_MS = 60 * 60 * 1000;
 const SHAPE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SCHEDULE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 let cachedToken = null;
 let cachedTokenClientId = '';
@@ -31,6 +32,7 @@ let cachedRoutes = null;
 let cachedRoutesExpMs = 0;
 const cachedRouteStops = new Map();
 const cachedRouteShapes = new Map();
+const cachedRouteSchedules = new Map();
 const cachedRouteLive = new Map();
 
 const CORS_HEADERS = {
@@ -412,6 +414,92 @@ export default {
         200,
         { 'Cache-Control': 'public, max-age=86400, s-maxage=86400' }
       );
+    }
+
+    // 3c. 按需取得任一路線 TDX 班次表（6 小時快取，供 StopStatus===1 且缺乏 NextBusTime 時補顯示下一班時刻）
+    if (url.pathname === '/api/tdx/route-schedule' && request.method === 'GET') {
+      if (!hasEnvKeys) {
+        return jsonResponse({ ok: false, configured: false, schedules: [] }, 200);
+      }
+      const routeName = String(url.searchParams.get('route') || '').trim();
+      const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
+      if (!routeName) {
+        return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
+      }
+      const cacheKey = `${type}:${routeName}`;
+      const now = Date.now();
+      const hit = cachedRouteSchedules.get(cacheKey);
+      if (hit && now < hit.expMs) {
+        return jsonResponse(
+          { ...hit.payload, cached: true },
+          200,
+          { 'Cache-Control': 'public, max-age=1800, s-maxage=21600' }
+        );
+      }
+      try {
+        const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+        const endpoint =
+          type === 'InterCity'
+            ? `https://tdx.transportdata.tw/api/basic/v2/Bus/Schedule/InterCity?$filter=${filter}&$format=JSON`
+            : `https://tdx.transportdata.tw/api/basic/v2/Bus/Schedule/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+          { key: 'schedules', url: endpoint }
+        ]);
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        let todayName = dayNames[new Date().getUTCDay()];
+        try {
+          const wd = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'long' }).format(new Date());
+          if (dayNames.includes(wd)) todayName = wd;
+        } catch {
+          // ignore
+        }
+
+        const grouped = new Map();
+        toArray(data.schedules).forEach((sc) => {
+          const subRoute = String(sc?.SubRouteName?.Zh_tw || sc?.RouteName?.Zh_tw || routeName).trim();
+          const direction = Number(sc?.Direction) === 1 ? 1 : 0;
+          const key = `${subRoute}|${direction}`;
+          if (!grouped.has(key)) grouped.set(key, new Set());
+          const set = grouped.get(key);
+          toArray(sc?.Timetables).forEach((tt) => {
+            const sd = tt?.ServiceDay;
+            if (sd && typeof sd[todayName] === 'number' && sd[todayName] === 0) return;
+            const dep = tt?.StopTimes?.[0]?.DepartureTime;
+            if (dep && /^\d{1,2}:\d{2}/.test(String(dep))) {
+              set.add(String(dep).slice(0, 5));
+            }
+          });
+        });
+
+        const schedules = [];
+        grouped.forEach((timeSet, key) => {
+          const [subRoute, dirStr] = key.split('|');
+          schedules.push({
+            subRoute,
+            direction: Number(dirStr),
+            departures: Array.from(timeSet).sort()
+          });
+        });
+
+        const payload = {
+          ok: true,
+          configured: true,
+          route: routeName,
+          type,
+          today: todayName,
+          schedules,
+          errors,
+          fetchedAt: formatTaipeiTime()
+        };
+        cachedRouteSchedules.set(cacheKey, { payload, expMs: now + SCHEDULE_CACHE_TTL_MS });
+        return jsonResponse(
+          { ...payload, cached: false },
+          200,
+          { 'Cache-Control': 'public, max-age=1800, s-maxage=21600' }
+        );
+      } catch (err) {
+        return jsonResponse({ ok: false, configured: true, error: err.message, schedules: [] }, 502);
+      }
     }
 
     // 4. 雲端自動即時動態端點（全屏東市區公車＋熱門公路客運；或指定 ?type=...&route=... 單一路線）

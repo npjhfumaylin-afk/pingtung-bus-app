@@ -224,9 +224,7 @@ window.RouteView = (() => {
     const bothDirs = hasOutbound && hasInbound;
     const dirObj = route.directions[localState.selectedDir];
     const isFav = window.AppStore.isRouteFavorite(route.id);
-    const dirBuses = window.BusSimulator.state.buses.filter(
-      (b) => b.routeId === route.id && b.dir === localState.selectedDir
-    );
+    const dirBuses = window.BusSimulator.getDisplayBuses(route.id, localState.selectedDir);
 
     container.innerHTML = `
       <div class="section-stack">
@@ -320,10 +318,11 @@ window.RouteView = (() => {
             const stopIdx = Math.floor(bus.progress);
             const route = window.BusSimulator.getRouteById(bus.routeId);
             const curStopName = stops[route.directions[bus.dir].stops[stopIdx]]?.name || '';
+            const inferredTag = bus.isInferred ? '（即時推算）' : '';
             return `
               <button class="live-bus-chip" data-report-bus="${bus.id}">
                 <div class="bus-chip-top">
-                  <strong>${bus.plate}</strong>
+                  <strong>${bus.plate}${inferredTag}</strong>
                   <span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel}</span>
                 </div>
                 <div class="bus-chip-sub">正經過：${curStopName}</div>
@@ -375,7 +374,11 @@ window.RouteView = (() => {
         const badgeText = isLast ? '終點站' : eta?.statusText || '--';
         const etaBadge = `<span class="${badgeCls}">${badgeText}</span>`;
 
-        const busCrowd = eta?.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const isValidEtaForCrowd =
+          !isLast &&
+          eta &&
+          (eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown');
+        const busCrowd = isValidEtaForCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
 
         return `
           <div class="timeline-stop-row" style="height: ${ROW_HEIGHT}px;" data-stop-idx="${idx}">
@@ -390,7 +393,7 @@ window.RouteView = (() => {
                   <div class="tl-stop-name">${stop.name}</div>
                   <div class="tl-stop-sub">
                     ${
-                      !isLast && busCrowd
+                      busCrowd
                         ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.label}</span>`
                         : `<span>${stop.area}</span>`
                     }
@@ -627,7 +630,14 @@ window.RouteView = (() => {
 
   function updateLeafletBuses(route, dir) {
     if (!localState.leafletMap || typeof window.L === 'undefined') return;
-    const dirBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === route.id && b.dir === dir);
+    const dirBuses = window.BusSimulator.getDisplayBuses(route.id, dir);
+    const activeIds = new Set(dirBuses.map((b) => b.id));
+    Object.keys(localState.leafletBusMarkers).forEach((bid) => {
+      if (!activeIds.has(bid)) {
+        localState.leafletMap.removeLayer(localState.leafletBusMarkers[bid]);
+        delete localState.leafletBusMarkers[bid];
+      }
+    });
 
     dirBuses.forEach((bus) => {
       const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
@@ -953,7 +963,7 @@ window.RouteView = (() => {
     const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
     if (!route) return;
     const dir = localState.selectedDir;
-    const dirBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === route.id && b.dir === dir);
+    const dirBuses = window.BusSimulator.getDisplayBuses(route.id, dir);
 
     const strip = container.querySelector('#activeBusesStrip');
     if (strip) {
@@ -1007,7 +1017,7 @@ window.RouteView = (() => {
         }
       }
 
-      // 更新每站預估時間
+      // 更新每站預估時間與擁擠標籤（無效狀態自動隱藏「來車有座位」）
       stopIds.forEach((sid, idx) => {
         const row = container.querySelector(`.timeline-stop-row[data-stop-idx="${idx}"]`);
         if (!row || idx === stopIds.length - 1) return;
@@ -1016,6 +1026,25 @@ window.RouteView = (() => {
         if (badgeEl && eta) {
           badgeEl.className = window.AppStore.getEtaBadgeClass(eta, false);
           badgeEl.textContent = eta.statusText || '--';
+        }
+        const subEl = row.querySelector('.tl-stop-sub');
+        if (subEl && eta) {
+          const isValidCrowd =
+            eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown';
+          const busCrowd = isValidCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+          const stopObj = stops[sid];
+          subEl.innerHTML = `
+            ${
+              busCrowd
+                ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.label}</span>`
+                : `<span>${stopObj ? stopObj.area : ''}</span>`
+            }
+            ${
+              eta.betterNextBus
+                ? `<span class="smart-tip-inline">💡 下一班 ${eta.betterNextBus.minutes} 分後 ${eta.betterNextBus.crowding.icon} ${eta.betterNextBus.crowding.shortLabel}</span>`
+                : ''
+            }
+          `;
         }
       });
     } else if (localState.visualMode === 'map') {

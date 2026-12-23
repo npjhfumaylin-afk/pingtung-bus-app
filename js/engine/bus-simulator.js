@@ -173,7 +173,15 @@ window.BusSimulator = (() => {
     // 若全部已末班駛離且無新鮮營運中車輛，隱藏該方向全部公車圖示
     if (allEnded && freshBuses.length === 0) return [];
 
-    const result = [...freshBuses];
+    const result = freshBuses.filter((b) => {
+      // 若該車所在站點已進入「尚未發車 / 等下一班 NextBusTime」狀態，避免把左側公車圖示卡在該站
+      const s = stops[route.directions[dir]?.stops?.[Math.floor(b.progress)]];
+      const entry = lookupTdxEta(route, dir, s);
+      if (entry && entry.stopStatus === 1 && typeof entry.estimateSec !== 'number' && entry.nextBusTime) {
+        return false;
+      }
+      return true;
+    });
     const stopIds = route.directions[dir]?.stops || [];
     const usedPlates = new Set(result.map((b) => b.plate));
 
@@ -484,42 +492,43 @@ window.BusSimulator = (() => {
       const hasOperatingBus = dirActiveBuses.length > 0;
 
       if (tdx) {
-        // 優先序：有有效 EstimateTime > StopStatus 0/1 > StopStatus 3 > StopStatus 2 > StopStatus 4
-        if (typeof tdx.estimateSec === 'number' && tdx.stopStatus !== 2 && tdx.stopStatus !== 3) {
-          const mins = Math.round(tdx.estimateSec / 60);
-          if (mins <= 1) {
-            return { minutes: mins, statusText: '進站中', badgeKind: 'arriving', isArriving: true, isAtStop: true, bus: matchingBus };
+        // 1. 有即時秒數 EstimateTime（StopStatus === 0 或無阻擋狀態）
+        if (typeof tdx.estimateSec === 'number' && tdx.stopStatus !== 2 && tdx.stopStatus !== 3 && tdx.stopStatus !== 1) {
+          if (tdx.estimateSec <= 60) {
+            return { minutes: 0, statusText: '進站中', badgeKind: 'arriving', isArriving: true, isAtStop: true, bus: matchingBus };
           }
+          const mins = Math.max(1, Math.round(tdx.estimateSec / 60));
           if (mins <= 3) {
             return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'soon', isArriving: true, isAtStop: false, bus: matchingBus };
           }
           return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'countdown', isArriving: false, isAtStop: false, bus: matchingBus };
         }
+        // 2. StopStatus === 1（尚未發車／車已開走等下一班）
+        if (tdx.stopStatus === 1) {
+          if (tdx.nextBusTime) {
+            return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
+          }
+          return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+        }
+        // 3. StopStatus === 3 / 4 / 2
         if (tdx.stopStatus === 3) {
           return { minutes: 999, statusText: '末班駛離', badgeKind: 'due', isArriving: false, isAtStop: false, bus: null };
         }
         if (tdx.stopStatus === 4) {
-          // 若本方向已有偵測到營運中車輛，請勿誤標「今日未營運」
           return {
             minutes: 999,
             statusText: hasOperatingBus ? '暫無資料' : '今日未營運',
             badgeKind: 'no_service',
             isArriving: false,
             isAtStop: false,
-            bus: hasOperatingBus ? matchingBus : null
+            bus: null
           };
         }
         if (tdx.stopStatus === 2) {
           return { minutes: 999, statusText: '交管不停', badgeKind: 'due', isArriving: false, isAtStop: false, bus: null };
         }
-        if (tdx.stopStatus === 1) {
-          if (tdx.nextBusTime) {
-            return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: matchingBus };
-          }
-          return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
-        }
         if (tdx.nextBusTime) {
-          return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: matchingBus };
+          return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
         }
         return { minutes: 999, statusText: '暫無資料', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
       }
@@ -812,7 +821,16 @@ window.BusSimulator = (() => {
       if (item.NextBusTime) {
         const dt = new Date(item.NextBusTime);
         if (!Number.isNaN(dt.getTime())) {
-          nextTime = dt.toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
+          try {
+            nextTime = dt.toLocaleTimeString('zh-TW', {
+              timeZone: 'Asia/Taipei',
+              hour12: false,
+              hour: '2-digit',
+              minute: '2-digit'
+            });
+          } catch {
+            nextTime = dt.toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
+          }
         }
       }
       const plate = item.PlateNumb && item.PlateNumb !== '-1' ? String(item.PlateNumb).trim() : '';

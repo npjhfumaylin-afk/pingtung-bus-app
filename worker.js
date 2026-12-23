@@ -21,6 +21,14 @@ const ROUTES_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STOPS_CACHE_TTL_MS = 60 * 60 * 1000;
 const SHAPE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const SCHEDULE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const EBUS_BASE = 'https://ebus.pthg.gov.tw';
+const EBUS_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  Referer: 'https://ebus.pthg.gov.tw/driving-map',
+  Accept: 'application/json'
+};
+const EBUS_LIVE_CACHE_TTL_MS = 18_000;
+const EBUS_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 let cachedToken = null;
 let cachedTokenClientId = '';
@@ -30,6 +38,10 @@ let cachedLiveAll = null;
 let cachedLiveAllExpMs = 0;
 let cachedRoutes = null;
 let cachedRoutesExpMs = 0;
+let cachedEbusRouteMap = null;
+let cachedEbusRouteMapExpMs = 0;
+const cachedEbusStops = new Map();
+const cachedEbusLive = new Map();
 const cachedRouteStops = new Map();
 const cachedRouteShapes = new Map();
 const cachedRouteSchedules = new Map();
@@ -233,6 +245,155 @@ async function fetchEndpoints(clientId, clientSecret, endpoints) {
   );
 
   return { data, errors };
+}
+
+async function getEbusRouteId(routeName) {
+  const now = Date.now();
+  if (!cachedEbusRouteMap || now >= cachedEbusRouteMapExpMs) {
+    const res = await fetch(`${EBUS_BASE}/api/route`, { headers: EBUS_HEADERS });
+    if (!res.ok) throw new Error(`ebus /api/route HTTP ${res.status}`);
+    const list = toArray(await res.json());
+    const map = new Map();
+    list.forEach((item) => {
+      const name = String(item?.NameZh || '').trim();
+      const id = item?.Id;
+      if (name && id !== undefined && id !== null && !map.has(name)) {
+        map.set(name, String(id));
+      }
+    });
+    cachedEbusRouteMap = map;
+    cachedEbusRouteMapExpMs = now + EBUS_META_CACHE_TTL_MS;
+  }
+  return cachedEbusRouteMap.get(String(routeName).trim()) || null;
+}
+
+function getTaipeiDateStr() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function normalizeEbusDateTime(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return '';
+  if (raw.includes('T')) return raw;
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(raw)) {
+    return raw.replace(' ', 'T') + '+08:00';
+  }
+  return raw;
+}
+
+async function fetchEbusLiveNormalized(routeName, typeHint = 'City') {
+  const ebusId = await getEbusRouteId(routeName);
+  if (!ebusId) {
+    throw new Error(`ebus 無此路線: ${routeName}`);
+  }
+
+  const now = Date.now();
+  const estPromise = fetch(`${EBUS_BASE}/api/route/${ebusId}/estimate`, { headers: EBUS_HEADERS });
+  const busPromise = fetch(`${EBUS_BASE}/api/route/${ebusId}/bus`, { headers: EBUS_HEADERS });
+
+  const stopCacheHit = cachedEbusStops.get(ebusId);
+  const stopPromise =
+    stopCacheHit && now < stopCacheHit.expMs
+      ? Promise.resolve(null)
+      : fetch(`${EBUS_BASE}/api/route/${ebusId}/stop`, { headers: EBUS_HEADERS });
+
+  const [estRes, busRes, stopRes] = await Promise.all([estPromise, busPromise, stopPromise]);
+  if (!estRes.ok) throw new Error(`ebus estimate HTTP ${estRes.status}`);
+  if (!busRes.ok) throw new Error(`ebus bus HTTP ${busRes.status}`);
+
+  const estList = toArray(await estRes.json());
+  const busList = toArray(await busRes.json());
+
+  let stopCoords = stopCacheHit ? stopCacheHit.stopCoords : [];
+  if (stopRes && stopRes.ok) {
+    const rawStops = toArray(await stopRes.json());
+    stopCoords = rawStops
+      .map((s) => ({
+        name: String(s?.NameZh || '').trim(),
+        dir: Number(s?.GoBack) === 2 ? 'inbound' : 'outbound',
+        seq: Number(s?.SeqNo) || 0,
+        lat: Number(s?.Latitude),
+        lng: Number(s?.Longitude)
+      }))
+      .filter((s) => s.name && Number.isFinite(s.lat) && Number.isFinite(s.lng));
+    cachedEbusStops.set(ebusId, { stopCoords, expMs: now + EBUS_META_CACHE_TTL_MS });
+  }
+
+  const todayDate = getTaipeiDateStr();
+  const normalizedEta = estList.map((e) => {
+    const dir = Number(e?.GoBack) === 2 ? 1 : 0;
+    const hasVal = typeof e?.Value === 'number' && Number.isFinite(e.Value) && e.Value >= 0;
+    const comeTimeRaw = String(e?.ComeTime || '').trim();
+    const isClock = /^\d{1,2}:\d{2}$/.test(comeTimeRaw);
+    const paddedClock = isClock ? comeTimeRaw.padStart(5, '0') : '';
+    const nextBusTimeIso = isClock ? `${todayDate}T${paddedClock}:00+08:00` : null;
+
+    let stopStatus = 3; // 預設無資料/末班駛離
+    if (hasVal) {
+      stopStatus = 0;
+    } else if (isClock) {
+      stopStatus = 1;
+    }
+
+    const plate = String(e?.CarId || e?.ESTs?.[0]?.CarId || '').trim();
+    return {
+      RouteName: { Zh_tw: routeName },
+      SubRouteName: { Zh_tw: routeName },
+      StopID: String(e?.SID || e?.StopId || ''),
+      StopName: { Zh_tw: String(e?.StopName || '').trim() },
+      StopSequence: Number(e?.SeqNo) || 0,
+      Direction: dir,
+      StopStatus: stopStatus,
+      EstimateTime: hasVal ? Math.round(e.Value * 60) : null,
+      NextBusTime: nextBusTimeIso,
+      PlateNumb: plate || '-1',
+      UpdateTime: new Date().toISOString()
+    };
+  });
+
+  const normalizedBus = busList
+    .filter((b) => b && b.BusId && Number.isFinite(Number(b.Latitude)) && Number.isFinite(Number(b.Longitude)))
+    .map((b) => ({
+      RouteName: { Zh_tw: routeName },
+      SubRouteName: { Zh_tw: routeName },
+      PlateNumb: String(b.BusId).trim(),
+      Direction: Number(b.GoBack) === 2 ? 1 : 0,
+      DutyStatus: 1, // ebus 0 為正常營運中，正規化為 1 以相容前端幽靈車過濾
+      BusPosition: {
+        PositionLat: Number(b.Latitude),
+        PositionLon: Number(b.Longitude)
+      },
+      Azimuth: Number(b.Azimuth) || 0,
+      UpdateTime: normalizeEbusDateTime(b.DataTime || b.rectime)
+    }));
+
+  const isInter = typeHint === 'InterCity' || /^(82\d\d|17\d\d|91\d\d)/.test(routeName);
+  return {
+    ok: true,
+    configured: true,
+    source: 'ebus',
+    ebusRouteId: ebusId,
+    route: routeName,
+    type: isInter ? 'InterCity' : 'City',
+    data: {
+      cityEta: isInter ? [] : normalizedEta,
+      interEta: isInter ? normalizedEta : [],
+      cityBus: isInter ? [] : normalizedBus,
+      interBus: isInter ? normalizedBus : []
+    },
+    stopCoords,
+    errors: [],
+    fetchedAt: formatTaipeiTime()
+  };
 }
 
 export default {
@@ -499,6 +660,66 @@ export default {
         );
       } catch (err) {
         return jsonResponse({ ok: false, configured: true, error: err.message, schedules: [] }, 502);
+      }
+    }
+
+    // 3d. 屏東縣官方動態網 ebus.pthg.gov.tw 即時代理（含 18 秒快取；失敗時自動 fallback 回 TDX）
+    if (url.pathname === '/api/ebus/live' && request.method === 'GET') {
+      const routeName = String(url.searchParams.get('route') || '').trim();
+      const typeParam = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
+      if (!routeName) {
+        return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
+      }
+
+      const cacheKey = routeName;
+      const now = Date.now();
+      const hit = cachedEbusLive.get(cacheKey);
+      if (hit && now < hit.expMs) {
+        return jsonResponse(
+          { ...hit.payload, cached: true },
+          200,
+          { 'Cache-Control': 'public, max-age=15, s-maxage=18' }
+        );
+      }
+
+      try {
+        const payload = await fetchEbusLiveNormalized(routeName, typeParam);
+        cachedEbusLive.set(cacheKey, { payload, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
+        return jsonResponse(
+          { ...payload, cached: false },
+          200,
+          { 'Cache-Control': 'public, max-age=15, s-maxage=18' }
+        );
+      } catch (ebusErr) {
+        // ebus 連線失敗或無此路線（例如 8239），自動 fallback 回原本 TDX
+        if (!hasEnvKeys) {
+          return jsonResponse({ ok: false, configured: false, error: ebusErr.message }, 502);
+        }
+        try {
+          const { data, errors } = await fetchEndpoints(
+            envClientId,
+            envClientSecret,
+            buildSingleRouteLiveEndpoints(typeParam, routeName)
+          );
+          const payload = {
+            ok: true,
+            configured: true,
+            source: 'tdx-fallback',
+            ebusError: ebusErr.message,
+            route: routeName,
+            type: typeParam,
+            data,
+            errors,
+            fetchedAt: formatTaipeiTime()
+          };
+          return jsonResponse(
+            { ...payload, cached: false },
+            200,
+            { 'Cache-Control': 'public, max-age=15, s-maxage=20' }
+          );
+        } catch (tdxErr) {
+          return jsonResponse({ ok: false, configured: true, error: `${ebusErr.message} / fallback: ${tdxErr.message}` }, 502);
+        }
       }
     }
 

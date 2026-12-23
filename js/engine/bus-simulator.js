@@ -799,8 +799,8 @@ window.BusSimulator = (() => {
       if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
         if (state.tdxConfig.cloudMode) {
           syncFromCloudLive(true);
-          if (state.activeDetailRoute && state.activeDetailRoute.tdxType === 'InterCity') {
-            fetchSingleRouteLive(state.activeDetailRoute.parentRoute || state.activeDetailRoute.number, 'InterCity');
+          if (state.activeDetailRoute) {
+            fetchSingleRouteLive(state.activeDetailRoute.number, state.activeDetailRoute.tdxType || 'City');
           }
         } else {
           syncTdxLive();
@@ -954,9 +954,49 @@ window.BusSimulator = (() => {
     return { ok: true, message: state.tdxConfig.lastSyncStatus };
   }
 
-  // 按需抓取單一路線即時資料（供未包含在預設熱門清單內的公路客運如 8230/8238 使用，節省 TDX 額度）
+  function applyEbusStopCoords(routeNumber, stopCoords) {
+    if (!routeNumber || !Array.isArray(stopCoords) || stopCoords.length === 0) return;
+    const route = routes.find((r) => r.number === routeNumber) || routes.find((r) => r.parentRoute === routeNumber);
+    if (!route) return;
+    ['outbound', 'inbound'].forEach((dir) => {
+      const stopIds = route.directions[dir]?.stops || [];
+      stopIds.forEach((sid, idx) => {
+        const s = stops[sid];
+        if (!s) return;
+        const norm = normalizeStopName(s.name);
+        const match =
+          stopCoords.find((c) => c.dir === dir && c.seq === idx + 1) ||
+          stopCoords.find((c) => c.dir === dir && normalizeStopName(c.name) === norm) ||
+          stopCoords.find((c) => normalizeStopName(c.name) === norm);
+        if (match && Number.isFinite(match.lat) && Number.isFinite(match.lng)) {
+          s.lat = match.lat;
+          s.lng = match.lng;
+        }
+      });
+    });
+  }
+
+  // 按需抓取單一路線即時資料：優先呼叫屏東官方 /api/ebus/live（後端失敗時自動 fallback 回 TDX）
   async function fetchSingleRouteLive(routeNumber, tdxType = 'InterCity') {
     if (!routeNumber || window.location.protocol === 'file:') return { ok: false };
+    try {
+      const ebusUrl = getApiUrl(
+        `/api/ebus/live?route=${encodeURIComponent(routeNumber)}&type=${encodeURIComponent(tdxType)}`
+      );
+      const res = await fetch(ebusUrl, { method: 'GET' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok) {
+          if (Array.isArray(json.stopCoords) && json.stopCoords.length > 0) {
+            applyEbusStopCoords(routeNumber, json.stopCoords);
+          }
+          return applyTdxPayload(json, true, true);
+        }
+      }
+    } catch {
+      // fallback to /api/tdx/live below
+    }
+
     try {
       const url = getApiUrl(
         `/api/tdx/live?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(routeNumber)}`
@@ -1038,10 +1078,9 @@ window.BusSimulator = (() => {
       tdxType
     };
     if (state.dataMode === 'tdx') {
-      if (tdxType === 'InterCity') {
-        fetchSingleRouteLive(baseNum, 'InterCity');
-      }
-      // 預載當日班次表（後端快取 6 小時），當 StopStatus===1 且 TDX 未提供 NextBusTime 時補顯示下一班時間
+      // 所有路線點開時優先呼叫 /api/ebus/live（含 8238、8230、509、505 等），後端失敗自動 fallback 回 TDX
+      fetchSingleRouteLive(route.number, tdxType);
+      // 預載當日班次表（後端快取 6 小時），作為 NextBusTime 備援
       fetchRouteSchedule(baseNum, tdxType);
     }
   }

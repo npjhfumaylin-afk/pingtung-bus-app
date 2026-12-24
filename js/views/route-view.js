@@ -517,7 +517,7 @@ window.RouteView = (() => {
       });
       tileLayer.addTo(map);
 
-      // 先畫站牌連線作為備用，再非同步抓取 TDX 真實道路 Shape（WKT LINESTRING / MULTILINESTRING）
+      // 先畫站牌連線與圓點作為初始狀態，再非同步抓取 TDX 真實站序座標與道路 Shape
       const fallbackLine = window.L.polyline(latLngs, {
         color: route.color,
         weight: 5,
@@ -526,9 +526,7 @@ window.RouteView = (() => {
       }).addTo(map);
       localState.leafletRouteLayer = fallbackLine;
 
-      loadAndRenderRouteShape(map, route, dir, fallbackLine);
-
-      // 站牌圓點
+      // 初始站牌圓點（L.circleMarker 確保圓心永遠鎖死在經緯度上）
       stopIds.forEach((sid, idx) => {
         const s = stops[sid];
         const eta = window.BusSimulator.getStopEta(route.id, dir, idx);
@@ -544,9 +542,101 @@ window.RouteView = (() => {
       });
 
       localState.leafletMap = map;
+
+      // 並行載入真實站牌座標（優先於 pingtung-buses.js 舊估算座標）與真實道路軌跡
+      loadAndRenderRealStops(map, route, dir, fallbackLine);
+      loadAndRenderRouteShape(map, route, dir, fallbackLine);
     }
 
     updateLeafletBuses(route, dir);
+  }
+
+  const realStopsCache = new Map();
+
+  function clearStopMarkers(map) {
+    localState.leafletStopMarkers.forEach((m) => {
+      if (map.hasLayer(m)) map.removeLayer(m);
+    });
+    localState.leafletStopMarkers = [];
+  }
+
+  async function loadAndRenderRealStops(map, route, dir, fallbackLine) {
+    if (window.location.protocol === 'file:') return;
+    const tdxType = route.tdxType === 'InterCity' ? 'InterCity' : 'City';
+    const queryRoute = route.parentRoute || route.number;
+    const dirNum = dir === 'inbound' ? 1 : 0;
+    const cacheKey = `${tdxType}:${queryRoute}`;
+
+    let stopOfRoutes = realStopsCache.get(cacheKey);
+    if (!stopOfRoutes) {
+      try {
+        const res = await fetch(
+          `/api/tdx/route-stops?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(queryRoute)}`
+        );
+        if (!res.ok) return;
+        const json = await res.json();
+        stopOfRoutes = Array.isArray(json.stopOfRoutes) ? json.stopOfRoutes : [];
+        if (stopOfRoutes.length === 0) return;
+        realStopsCache.set(cacheKey, stopOfRoutes);
+      } catch {
+        return;
+      }
+    }
+
+    if (localState.leafletMap !== map) return;
+
+    const target =
+      stopOfRoutes.find((sr) => sr.SubRouteName?.Zh_tw === route.number && Number(sr.Direction) === dirNum) ||
+      stopOfRoutes.find((sr) => Number(sr.Direction) === dirNum) ||
+      stopOfRoutes[0];
+    if (!target || !Array.isArray(target.Stops) || target.Stops.length === 0) return;
+
+    // 強制依 StopSequence 由小到大排序
+    const sortedStops = target.Stops.slice()
+      .sort((a, b) => Number(a?.StopSequence ?? 0) - Number(b?.StopSequence ?? 0))
+      .filter((s) => Number.isFinite(Number(s?.StopPosition?.PositionLat)) && Number.isFinite(Number(s?.StopPosition?.PositionLon)));
+    if (sortedStops.length === 0) return;
+
+    // 同步回填真實座標至全域 stops，降低 pingtung-buses.js 舊示範座標優先權
+    const localStopIds = route.directions[dir]?.stops || [];
+    sortedStops.forEach((rs, idx) => {
+      const lat = Number(rs.StopPosition.PositionLat);
+      const lng = Number(rs.StopPosition.PositionLon);
+      if (localStopIds[idx] && stops[localStopIds[idx]]) {
+        stops[localStopIds[idx]].lat = lat;
+        stops[localStopIds[idx]].lng = lng;
+      }
+    });
+
+    // 重新用 L.circleMarker 在真實座標上繪製站牌（圓心精準鎖在經緯度）
+    clearStopMarkers(map);
+    const realLatLngs = [];
+    sortedStops.forEach((rs, idx) => {
+      const lat = Number(rs.StopPosition.PositionLat);
+      const lng = Number(rs.StopPosition.PositionLon);
+      const sName = rs.StopName?.Zh_tw || '';
+      const eta = window.BusSimulator.getStopEta(route.id, dir, idx);
+      realLatLngs.push([lat, lng]);
+      const marker = window.L.circleMarker([lat, lng], {
+        radius: 6.5,
+        fillColor: '#ffffff',
+        color: route.color,
+        weight: 3,
+        fillOpacity: 1
+      }).addTo(map);
+      marker.bindPopup(`<b>${idx + 1}. ${sName}</b><br/>預估到站：${eta?.statusText || '--'}`);
+      localState.leafletStopMarkers.push(marker);
+    });
+
+    // 若尚未載入真實 Shape 道路軌跡，先更新備用虛線為真實排序後的站牌折線
+    if (fallbackLine && localState.leafletRouteLayer === fallbackLine && map.hasLayer(fallbackLine) && realLatLngs.length >= 2) {
+      fallbackLine.setLatLngs(realLatLngs);
+      try {
+        map.fitBounds(fallbackLine.getBounds(), { padding: [28, 28] });
+      } catch {
+        // ignore bounds error
+      }
+    }
   }
 
   // 解析 WKT LINESTRING / MULTILINESTRING（TDX 為「經度 緯度」，反轉成 Leaflet 所需 [緯度, 經度]）
@@ -593,13 +683,25 @@ window.RouteView = (() => {
         if (!res.ok) return;
         const json = await res.json();
         const shapes = Array.isArray(json.shapes) ? json.shapes : [];
-        const target =
-          shapes.find((s) => s.subRoute === route.number) ||
-          shapes.find((s) => s.direction === Number(dirNum)) ||
-          shapes[0];
-        if (!target || !target.geometry) return;
-        polylines = parseWktToPolylines(target.geometry);
-        if (polylines.length === 0) return;
+        const parsedCandidates = shapes
+          .map((s) => ({
+            subRoute: s.subRoute || '',
+            direction: s.direction,
+            polylines: parseWktToPolylines(s.geometry || '')
+          }))
+          .filter((c) => c.polylines.length > 0);
+        if (parsedCandidates.length === 0) return;
+
+        // 依子路線＋方向優先挑選；若有多段或未分方向，取點數最多或最吻合起終點者
+        const sameSubAndDir = parsedCandidates.filter(
+          (c) => c.subRoute === route.number && c.direction === Number(dirNum)
+        );
+        const sameDir = parsedCandidates.filter((c) => c.direction === Number(dirNum));
+        const pool = sameSubAndDir.length > 0 ? sameSubAndDir : sameDir.length > 0 ? sameDir : parsedCandidates;
+
+        const pointCount = (c) => c.polylines.reduce((sum, seg) => sum + seg.length, 0);
+        pool.sort((a, b) => pointCount(b) - pointCount(a));
+        polylines = pool[0].polylines;
         shapeCache.set(cacheKey, polylines);
       } catch {
         return;

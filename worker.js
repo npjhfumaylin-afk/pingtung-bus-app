@@ -396,6 +396,93 @@ async function fetchEbusLiveNormalized(routeName, typeHint = 'City') {
   };
 }
 
+function decodeGooglePolylineToWkt(encoded) {
+  if (!encoded || typeof encoded !== 'string') return '';
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  const coords = [];
+  const len = encoded.length;
+  while (index < len) {
+    let b;
+    let shift = 0;
+    let result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index < len);
+    const dlat = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lat += dlat;
+
+    shift = 0;
+    result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index < len);
+    const dlng = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lng += dlng;
+
+    coords.push(`${(lng * 1e-5).toFixed(6)} ${(lat * 1e-5).toFixed(6)}`);
+  }
+  return coords.length >= 2 ? `LINESTRING(${coords.join(',')})` : '';
+}
+
+async function fetchEbusStopOfRoutesFallback(routeName) {
+  const ebusId = await getEbusRouteId(routeName);
+  if (!ebusId) return [];
+  const res = await fetch(`${EBUS_BASE}/api/route/${ebusId}/stop`, { headers: EBUS_HEADERS });
+  if (!res.ok) return [];
+  const rawStops = toArray(await res.json());
+  const byDir = { 0: [], 1: [] };
+  rawStops.forEach((s) => {
+    const dir = Number(s?.GoBack) === 2 ? 1 : 0;
+    const lat = Number(s?.Latitude);
+    const lng = Number(s?.Longitude);
+    const name = String(s?.NameZh || '').trim();
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    byDir[dir].push({
+      StopSequence: Number(s?.SeqNo) || 0,
+      StopName: { Zh_tw: name },
+      StopPosition: { PositionLat: lat, PositionLon: lng }
+    });
+  });
+  const out = [];
+  [0, 1].forEach((dir) => {
+    if (byDir[dir].length > 0) {
+      byDir[dir].sort((a, b) => Number(a.StopSequence) - Number(b.StopSequence));
+      out.push({
+        RouteName: { Zh_tw: routeName },
+        SubRouteName: { Zh_tw: routeName },
+        Direction: dir,
+        Stops: byDir[dir]
+      });
+    }
+  });
+  return out;
+}
+
+async function fetchEbusShapesFallback(routeName) {
+  const ebusId = await getEbusRouteId(routeName);
+  if (!ebusId) return [];
+  const res = await fetch(`${EBUS_BASE}/api/route/${ebusId}/points`, { headers: EBUS_HEADERS });
+  if (!res.ok) return [];
+  const pts = toArray(await res.json());
+  return pts
+    .map((p) => {
+      const wkt = decodeGooglePolylineToWkt(p?.Polyline || '');
+      if (!wkt) return null;
+      return {
+        Direction: Number(p?.GoBack) === 2 ? 1 : 0,
+        SubRouteName: { Zh_tw: routeName },
+        Geometry: wkt
+      };
+    })
+    .filter(Boolean);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -466,11 +553,8 @@ export default {
       }
     }
 
-    // 3. 按需取得任一路線完整去／返程站序與座標
+    // 3. 按需取得任一路線完整去／返程站序與座標（強制依 StopSequence 排序；TDX 失敗/429 或空值自動 fallback 至 ebus）
     if (url.pathname === '/api/tdx/route-stops' && request.method === 'GET') {
-      if (!hasEnvKeys) {
-        return jsonResponse({ ok: false, configured: false, error: '尚未設定 TDX 環境變數' }, 200);
-      }
       const routeName = String(url.searchParams.get('route') || '').trim();
       const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
       if (!routeName) {
@@ -486,40 +570,67 @@ export default {
           { 'Cache-Control': 'public, max-age=1800, s-maxage=3600' }
         );
       }
-      try {
-        const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
-        const endpoint =
-          type === 'InterCity'
-            ? `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/InterCity?$filter=${filter}&$format=JSON`
-            : `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/City/PingtungCounty?$filter=${filter}&$format=JSON`;
-        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
-          { key: 'stopOfRoutes', url: endpoint }
-        ]);
-        const payload = {
-          ok: true,
-          configured: true,
-          route: routeName,
-          type,
-          stopOfRoutes: data.stopOfRoutes || [],
-          errors,
-          fetchedAt: formatTaipeiTime()
-        };
-        cachedRouteStops.set(cacheKey, { payload, expMs: now + STOPS_CACHE_TTL_MS });
-        return jsonResponse(
-          { ...payload, cached: false },
-          200,
-          { 'Cache-Control': 'public, max-age=1800, s-maxage=3600' }
-        );
-      } catch (err) {
-        return jsonResponse({ ok: false, configured: true, error: err.message }, 502);
+
+      let stopOfRoutes = [];
+      let errors = [];
+      let source = 'tdx';
+
+      if (hasEnvKeys) {
+        try {
+          const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+          const endpoint =
+            type === 'InterCity'
+              ? `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/InterCity?$filter=${filter}&$format=JSON`
+              : `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+          const res = await fetchEndpoints(envClientId, envClientSecret, [
+            { key: 'stopOfRoutes', url: endpoint }
+          ]);
+          stopOfRoutes = toArray(res.data.stopOfRoutes);
+          errors = res.errors || [];
+        } catch (err) {
+          errors.push(err.message);
+        }
       }
+
+      if (stopOfRoutes.length === 0) {
+        try {
+          stopOfRoutes = await fetchEbusStopOfRoutesFallback(routeName);
+          if (stopOfRoutes.length > 0) source = 'ebus-fallback';
+        } catch (err) {
+          errors.push(`ebus: ${err.message}`);
+        }
+      }
+
+      // 強制每一條去返程的 Stops 依 StopSequence 由小到大排序
+      stopOfRoutes = stopOfRoutes.map((sr) => ({
+        ...sr,
+        Stops: toArray(sr?.Stops)
+          .slice()
+          .sort((a, b) => Number(a?.StopSequence ?? 0) - Number(b?.StopSequence ?? 0))
+      }));
+
+      const payload = {
+        ok: stopOfRoutes.length > 0,
+        configured: hasEnvKeys,
+        source,
+        route: routeName,
+        type,
+        stopOfRoutes,
+        errors,
+        fetchedAt: formatTaipeiTime()
+      };
+      if (stopOfRoutes.length > 0) {
+        cachedRouteStops.set(cacheKey, { payload, expMs: now + STOPS_CACHE_TTL_MS });
+      }
+      return jsonResponse(
+        { ...payload, cached: false },
+        stopOfRoutes.length > 0 ? 200 : 502,
+        stopOfRoutes.length > 0 ? { 'Cache-Control': 'public, max-age=1800, s-maxage=3600' } : { 'Cache-Control': 'no-store' }
+      );
     }
 
-    // 3b. 按需取得任一路線真實道路軌跡 Geometry（WKT，長快取 24 小時省 TDX 額度）
+    // 3b. 按需取得任一路線真實道路軌跡 Geometry（WKT，長快取 24 小時；TDX 429/空值自動 fallback 至 ebus points 解碼）
     if (url.pathname === '/api/tdx/route-shape' && request.method === 'GET') {
-      if (!hasEnvKeys) {
-        return jsonResponse({ ok: false, configured: false, shapes: [] }, 200);
-      }
       const routeName = String(url.searchParams.get('route') || '').trim();
       const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
       const dirParam = url.searchParams.get('dir');
@@ -529,41 +640,59 @@ export default {
 
       const cacheKey = `${type}:${routeName}`;
       const now = Date.now();
-      let allShapes = null;
+      let allShapes = [];
+      let source = 'tdx';
+      let lastError = '';
       const hit = cachedRouteShapes.get(cacheKey);
-      if (hit && now < hit.expMs) {
+      if (hit && now < hit.expMs && hit.shapes.length > 0) {
         allShapes = hit.shapes;
+        source = hit.source || 'tdx';
       } else {
-        try {
-          const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
-          const endpoint =
-            type === 'InterCity'
-              ? `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/InterCity?$filter=${filter}&$format=JSON`
-              : `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/City/PingtungCounty?$filter=${filter}&$format=JSON`;
-          const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
-            { key: 'shapes', url: endpoint }
-          ]);
-          allShapes = toArray(data.shapes);
-          cachedRouteShapes.set(cacheKey, { shapes: allShapes, expMs: now + SHAPE_CACHE_TTL_MS });
-          if (allShapes.length === 0 && errors.length > 0) {
-            return jsonResponse({ ok: false, configured: true, error: errors[0], shapes: [] }, 502);
+        if (hasEnvKeys) {
+          try {
+            const filter = encodeURIComponent(`RouteName/Zh_tw eq '${routeName}'`);
+            const endpoint =
+              type === 'InterCity'
+                ? `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/InterCity?$filter=${filter}&$format=JSON`
+                : `https://tdx.transportdata.tw/api/basic/v2/Bus/Shape/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+            const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+              { key: 'shapes', url: endpoint }
+            ]);
+            allShapes = toArray(data.shapes).filter((s) => s && s.Geometry);
+            if (errors.length > 0) lastError = errors[0];
+          } catch (err) {
+            lastError = err.message;
           }
-        } catch (err) {
-          return jsonResponse({ ok: false, configured: true, error: err.message, shapes: [] }, 502);
+        }
+
+        if (allShapes.length === 0) {
+          try {
+            allShapes = await fetchEbusShapesFallback(routeName);
+            if (allShapes.length > 0) source = 'ebus-fallback';
+          } catch (err) {
+            lastError = lastError ? `${lastError} / ebus: ${err.message}` : err.message;
+          }
+        }
+
+        if (allShapes.length > 0) {
+          cachedRouteShapes.set(cacheKey, { shapes: allShapes, source, expMs: now + SHAPE_CACHE_TTL_MS });
+        } else {
+          return jsonResponse({ ok: false, configured: hasEnvKeys, error: lastError || '查無路線軌跡', shapes: [] }, 502, { 'Cache-Control': 'no-store' });
         }
       }
 
       let selected = allShapes;
       if (dirParam === '0' || dirParam === '1') {
         const wantDir = Number(dirParam);
-        const byDir = allShapes.filter((s) => s.Direction === wantDir);
+        const byDir = allShapes.filter((s) => Number(s.Direction) === wantDir);
         if (byDir.length > 0) selected = byDir;
       }
 
       return jsonResponse(
         {
           ok: true,
-          configured: true,
+          configured: hasEnvKeys,
+          source,
           route: routeName,
           type,
           shapes: selected.map((s) => ({

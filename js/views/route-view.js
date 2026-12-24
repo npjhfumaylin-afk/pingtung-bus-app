@@ -472,6 +472,7 @@ window.RouteView = (() => {
     if (localState.leafletMap) {
       localState.leafletMap.remove();
       localState.leafletMap = null;
+      localState.leafletStopLayer = null;
       localState.leafletBusMarkers = {};
       localState.leafletStopMarkers = [];
     }
@@ -517,30 +518,17 @@ window.RouteView = (() => {
       });
       tileLayer.addTo(map);
 
-      // 先畫站牌連線與圓點作為初始狀態，再非同步抓取 TDX 真實站序座標與道路 Shape
+      // 先畫站牌連線作為初始骨架，再非同步抓取真實站序座標與道路 Shape（不先畫舊內插假站牌避免浮在路外）
       const fallbackLine = window.L.polyline(latLngs, {
         color: route.color,
         weight: 5,
-        opacity: 0.55,
+        opacity: 0.45,
         dashArray: '6, 6'
       }).addTo(map);
       localState.leafletRouteLayer = fallbackLine;
 
-      // 初始站牌圓點（L.circleMarker 確保圓心永遠鎖死在經緯度上）
-      stopIds.forEach((sid, idx) => {
-        const s = stops[sid];
-        const eta = window.BusSimulator.getStopEta(route.id, dir, idx);
-        const marker = window.L.circleMarker([s.lat, s.lng], {
-          radius: 7,
-          fillColor: '#ffffff',
-          color: route.color,
-          weight: 3,
-          fillOpacity: 1
-        }).addTo(map);
-        marker.bindPopup(`<b>${idx + 1}. ${s.name}</b><br/>預估到站：${eta?.statusText || '--'}`);
-        localState.leafletStopMarkers.push(marker);
-      });
-
+      // 建立獨立站牌圖層，載入真實座標時先 clearLayers() 再重繪
+      localState.leafletStopLayer = window.L.layerGroup().addTo(map);
       localState.leafletMap = map;
 
       // 並行載入真實站牌座標（優先於 pingtung-buses.js 舊估算座標）與真實道路軌跡
@@ -553,11 +541,36 @@ window.RouteView = (() => {
 
   const realStopsCache = new Map();
 
-  function clearStopMarkers(map) {
-    localState.leafletStopMarkers.forEach((m) => {
-      if (map.hasLayer(m)) map.removeLayer(m);
-    });
+  function clearStopMarkers() {
+    if (localState.leafletStopLayer) {
+      localState.leafletStopLayer.clearLayers();
+    }
     localState.leafletStopMarkers = [];
+  }
+
+  function createStopSquareIcon(seqNum, isHighlighted = false) {
+    const label = String(seqNum);
+    const w = label.length >= 3 ? 28 : label.length === 2 ? 24 : 20;
+    const h = 20;
+    return window.L.divIcon({
+      className: 'custom-ebus-stop-icon',
+      html: `<div class="ebus-stop-square${isHighlighted ? ' is-active' : ''}">${label}</div>`,
+      iconSize: [w, h],
+      iconAnchor: [w / 2, h / 2],
+      popupAnchor: [0, -h / 2]
+    });
+  }
+
+  function highlightTimelineStop(idx) {
+    localState.highlightedStopIdx = idx;
+    document.querySelectorAll('.timeline-stop-row.stop-highlighted').forEach((el) => {
+      el.classList.remove('stop-highlighted');
+    });
+    const row = document.querySelector(`.timeline-stop-row[data-stop-idx="${idx}"]`);
+    if (row) {
+      row.classList.add('stop-highlighted');
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
   }
 
   async function loadAndRenderRealStops(map, route, dir, fallbackLine) {
@@ -591,13 +604,13 @@ window.RouteView = (() => {
       stopOfRoutes[0];
     if (!target || !Array.isArray(target.Stops) || target.Stops.length === 0) return;
 
-    // 強制依 StopSequence 由小到大排序
+    // 強制依 StopSequence 由小到大排序，並只保留具備真實經緯度的站牌
     const sortedStops = target.Stops.slice()
       .sort((a, b) => Number(a?.StopSequence ?? 0) - Number(b?.StopSequence ?? 0))
       .filter((s) => Number.isFinite(Number(s?.StopPosition?.PositionLat)) && Number.isFinite(Number(s?.StopPosition?.PositionLon)));
     if (sortedStops.length === 0) return;
 
-    // 同步回填真實座標至全域 stops，降低 pingtung-buses.js 舊示範座標優先權
+    // 同步回填真實座標至全域 stops，供公車定位與距離計算使用
     const localStopIds = route.directions[dir]?.stops || [];
     sortedStops.forEach((rs, idx) => {
       const lat = Number(rs.StopPosition.PositionLat);
@@ -608,24 +621,31 @@ window.RouteView = (() => {
       }
     });
 
-    // 重新用 L.circleMarker 在真實座標上繪製站牌（圓心精準鎖在經緯度）
-    clearStopMarkers(map);
+    // 先清空舊的站牌 Marker 圖層，再只用真實座標繪製屏東公車網風格藍色編號方塊
+    clearStopMarkers();
+    if (!localState.leafletStopLayer) {
+      localState.leafletStopLayer = window.L.layerGroup().addTo(map);
+    }
+
     const realLatLngs = [];
     sortedStops.forEach((rs, idx) => {
       const lat = Number(rs.StopPosition.PositionLat);
       const lng = Number(rs.StopPosition.PositionLon);
+      const seqNum = Number(rs.StopSequence) || idx + 1;
       const sName = rs.StopName?.Zh_tw || '';
       const eta = window.BusSimulator.getStopEta(route.id, dir, idx);
       realLatLngs.push([lat, lng]);
-      const marker = window.L.circleMarker([lat, lng], {
-        radius: 6.5,
-        fillColor: '#ffffff',
-        color: route.color,
-        weight: 3,
-        fillOpacity: 1
-      }).addTo(map);
-      marker.bindPopup(`<b>${idx + 1}. ${sName}</b><br/>預估到站：${eta?.statusText || '--'}`);
-      localState.leafletStopMarkers.push(marker);
+
+      const marker = window.L.marker([lat, lng], {
+        icon: createStopSquareIcon(seqNum, localState.highlightedStopIdx === idx),
+        zIndexOffset: 100
+      });
+      marker.bindPopup(`<b>第 ${seqNum} 站｜${escapeHtml(sName)}</b><br/>預估到站：${escapeHtml(eta?.statusText || '--')}`);
+      marker.on('click', () => {
+        highlightTimelineStop(idx);
+      });
+      marker.addTo(localState.leafletStopLayer);
+      localState.leafletStopMarkers[idx] = marker;
     });
 
     // 若尚未載入真實 Shape 道路軌跡，先更新備用虛線為真實排序後的站牌折線

@@ -768,10 +768,6 @@ window.RouteView = (() => {
       const angle = Math.round(Number(bus.angle) || 0);
       const html = `
         <div class="leaflet-bus-pin ${crowd.colorClass}" style="--bus-accent:${accent};">
-          <div class="lbus-pill">
-            <span class="lbus-dot"></span>
-            <span class="lbus-plate">${escapeHtml(bus.plate)}</span>
-          </div>
           <div class="lbus-marker-wrap">
             <div class="lbus-pulse"></div>
             <div class="lbus-heading" style="transform: rotate(${angle}deg);">
@@ -794,15 +790,17 @@ window.RouteView = (() => {
       const icon = window.L.divIcon({
         className: 'custom-leaflet-bus-icon',
         html,
-        iconSize: [100, 62],
-        iconAnchor: [50, 44]
+        iconSize: [36, 36],
+        iconAnchor: [18, 18]
       });
 
       if (localState.leafletBusMarkers[bus.id]) {
         localState.leafletBusMarkers[bus.id].setLatLng([bus.lat, bus.lng]);
         localState.leafletBusMarkers[bus.id].setIcon(icon);
+        localState.leafletBusMarkers[bus.id].setTooltipContent(bus.plate);
       } else {
         const m = window.L.marker([bus.lat, bus.lng], { icon, zIndexOffset: 500 }).addTo(localState.leafletMap);
+        m.bindTooltip(bus.plate, { direction: 'top', offset: [0, -18] });
         m.on('click', () => window.AppStore.openReportModal(bus.id));
         localState.leafletBusMarkers[bus.id] = m;
       }

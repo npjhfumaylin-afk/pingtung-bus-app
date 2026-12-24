@@ -1,10 +1,10 @@
 /**
- * 功能 2：附近站牌與即時動態（GPS 定位 + 屏東熱門位置模擬切換）
+ * 功能 2：附近站牌與即時動態（GPS 定位 + 全屏東 249 條路線索引補齊 + TDX /api/tdx/nearby 合併）
  * 對應對話 MVP 第二階段
  */
 
 window.NearbyView = (() => {
-  const { presetLocations } = window.PINGTUNG_DATA;
+  const { presetLocations, routes } = window.PINGTUNG_DATA;
 
   const localState = {
     lat: presetLocations[0].lat,
@@ -12,15 +12,169 @@ window.NearbyView = (() => {
     locationLabel: presetLocations[0].name,
     isRealGps: false,
     radiusMeters: 800,
-    gpsStatus: '預設模擬位於「屏東火車站 / 轉運站」（可點真實 GPS 或切換熱點）'
+    gpsStatus: '預設模擬位於「屏東火車站 / 轉運站」（可點真實 GPS 或切換熱點）',
+    remoteStations: [],
+    remoteKey: '',
+    remoteLoading: false,
+    remoteCache: new Map()
   };
 
-  function render(container) {
-    const nearby = window.BusSimulator.findNearbyStops(
+  function normName(name) {
+    return String(name || '')
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/\u3000/g, ' ')
+      .replace(/\(.*?\)/g, '')
+      .replace(/（.*?）/g, '')
+      .replace(/\[.*?\]/g, '')
+      .replace(/預約站/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  // 以站名比對全部已載入路線（含 routes-index.json 全部屏東市區＋公路客運與支線），補齊只顯示 8239 的問題
+  function getAllPassingRoutesByStopName(stopName) {
+    const targetNorm = normName(stopName);
+    if (!targetNorm) return [];
+    const seen = new Set();
+    const list = [];
+
+    routes.forEach((route) => {
+      ['outbound', 'inbound'].forEach((dir) => {
+        const stopIds = route.directions?.[dir]?.stops || [];
+        if (stopIds.length < 2) return;
+        const idx = stopIds.findIndex((sid) => {
+          const s = window.PINGTUNG_DATA.stops[sid];
+          return s && normName(s.name) === targetNorm;
+        });
+        if (idx === -1 || idx >= stopIds.length - 1) return;
+
+        const key = `${route.id}|${dir}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        const eta = window.BusSimulator.getStopEta(route.id, dir, idx);
+        list.push({
+          route,
+          dir,
+          stopIndex: idx,
+          destination: route.directions[dir].destination || '終點站',
+          eta
+        });
+      });
+    });
+
+    list.sort((a, b) => {
+      const am = typeof a.eta?.minutes === 'number' ? a.eta.minutes : 999;
+      const bm = typeof b.eta?.minutes === 'number' ? b.eta.minutes : 999;
+      if (am !== bm) return am - bm;
+      return a.route.number.localeCompare(b.route.number, 'zh-Hant', { numeric: true });
+    });
+    return list;
+  }
+
+  function mergeNearbyStations() {
+    const baseLocal = window.BusSimulator.findNearbyStops(
       localState.lat,
       localState.lng,
       localState.radiusMeters
     );
+
+    const byStopName = new Map();
+
+    const addStation = (name, area, distance, extraRoutes = []) => {
+      const key = normName(name);
+      if (!key) return;
+      if (!byStopName.has(key)) {
+        byStopName.set(key, {
+          stop: { name, area: area || '屏東縣' },
+          distance,
+          passing: []
+        });
+      }
+      const rec = byStopName.get(key);
+      if (distance < rec.distance) rec.distance = distance;
+
+      // 先以全路線索引補齊所有經過此站名的路線（去返程）
+      if (rec.passing.length === 0) {
+        rec.passing = getAllPassingRoutesByStopName(name);
+      }
+
+      // 若 TDX 附近站牌有額外路線，也一併補入
+      const seen = new Set(rec.passing.map((p) => `${p.route.id}|${p.dir}`));
+      extraRoutes.forEach((er) => {
+        const route = routes.find((r) => r.number === er.number);
+        if (!route) return;
+        ['outbound', 'inbound'].forEach((dir) => {
+          const stopIds = route.directions?.[dir]?.stops || [];
+          if (stopIds.length === 0) return;
+          const k = `${route.id}|${dir}`;
+          if (seen.has(k)) return;
+          const idx = stopIds.findIndex((sid) => {
+            const s = window.PINGTUNG_DATA.stops[sid];
+            return s && normName(s.name) === key;
+          });
+          if (idx === -1 || idx >= stopIds.length - 1) return;
+          seen.add(k);
+          rec.passing.push({
+            route,
+            dir,
+            stopIndex: idx,
+            destination: route.directions[dir].destination || '終點站',
+            eta: window.BusSimulator.getStopEta(route.id, dir, idx)
+          });
+        });
+      });
+    };
+
+    baseLocal.forEach((item) => {
+      addStation(item.stop.name, item.stop.area, item.distance);
+    });
+
+    const curKey = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
+    if (localState.remoteKey === curKey && Array.isArray(localState.remoteStations)) {
+      localState.remoteStations.forEach((st) => {
+        addStation(st.name, '屏東縣', st.distance, st.routes || []);
+      });
+    }
+
+    return Array.from(byStopName.values()).sort((a, b) => a.distance - b.distance);
+  }
+
+  async function fetchRemoteNearbyIfNeeded(container) {
+    if (window.location.protocol === 'file:') return;
+    const key = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
+    const hit = localState.remoteCache.get(key);
+    if (hit && Date.now() < hit.expMs) {
+      localState.remoteKey = key;
+      localState.remoteStations = hit.stations;
+      return;
+    }
+    if (localState.remoteLoading && localState.remoteKey === key) return;
+
+    localState.remoteLoading = true;
+    localState.remoteKey = key;
+    try {
+      const url = `/api/tdx/nearby?lat=${encodeURIComponent(localState.lat)}&lng=${encodeURIComponent(localState.lng)}&radius=${localState.radiusMeters}`;
+      const res = await fetch(url, { method: 'GET' });
+      if (!res.ok) return;
+      const json = await res.json();
+      const stations = Array.isArray(json.stations) ? json.stations : [];
+      if (stations.length > 0) {
+        localState.remoteCache.set(key, { stations, expMs: Date.now() + 45000 });
+        if (localState.remoteKey === key) {
+          localState.remoteStations = stations;
+          updateLive(container);
+        }
+      }
+    } catch {
+      // ignore network error; local routes-index fallback remains displayed
+    } finally {
+      localState.remoteLoading = false;
+    }
+  }
+
+  function render(container) {
+    const nearby = mergeNearbyStations();
 
     container.innerHTML = `
       <div class="section-stack">
@@ -78,6 +232,7 @@ window.NearbyView = (() => {
     `;
 
     bindEvents(container);
+    fetchRemoteNearbyIfNeeded(container);
   }
 
   function renderNearbyListHtml(nearby) {
@@ -108,7 +263,9 @@ window.NearbyView = (() => {
               ${item.passing
                 .map((p) => {
                   const eta = p.eta;
-                  const crowd = eta?.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+                  const isValidCrowd =
+                    eta && (eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown');
+                  const crowd = isValidCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
                   return `
                     <div class="passing-bus-row" data-jump-route="${p.route.id}" data-jump-dir="${p.dir}">
                       <div class="passing-left">
@@ -119,9 +276,9 @@ window.NearbyView = (() => {
                             ${
                               crowd
                                 ? `<span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${crowd.label}</span>`
-                                : ''
+                                : `<span>${p.route.categoryLabel || ''}</span>`
                             }
-                            ${eta?.bus ? `<span class="plate-tag">${eta.bus.plate}</span>` : ''}
+                            ${crowd && eta?.bus ? `<span class="plate-tag">${eta.bus.plate}</span>` : ''}
                           </div>
                         </div>
                       </div>
@@ -201,11 +358,7 @@ window.NearbyView = (() => {
   function updateLive(container) {
     const listEl = container.querySelector('#nearbyStopsList');
     if (!listEl) return;
-    const nearby = window.BusSimulator.findNearbyStops(
-      localState.lat,
-      localState.lng,
-      localState.radiusMeters
-    );
+    const nearby = mergeNearbyStations();
     listEl.innerHTML = renderNearbyListHtml(nearby);
     bindPassingRowClicks(container);
   }

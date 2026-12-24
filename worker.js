@@ -29,6 +29,7 @@ const EBUS_HEADERS = {
 };
 const EBUS_LIVE_CACHE_TTL_MS = 18_000;
 const EBUS_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const NEARBY_CACHE_TTL_MS = 45_000;
 
 let cachedToken = null;
 let cachedTokenClientId = '';
@@ -46,6 +47,7 @@ const cachedRouteStops = new Map();
 const cachedRouteShapes = new Map();
 const cachedRouteSchedules = new Map();
 const cachedRouteLive = new Map();
+const cachedNearby = new Map();
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -850,6 +852,120 @@ export default {
           return jsonResponse({ ok: false, configured: true, error: `${ebusErr.message} / fallback: ${tdxErr.message}` }, 502);
         }
       }
+    }
+
+    // 3e. 附近站牌查詢 GET /api/tdx/nearby?lat=...&lng=...&radius=800（45 秒快取；TDX 429/失敗回傳 fallback 讓前端用 routes-index.json 補齊）
+    if (url.pathname === '/api/tdx/nearby' && request.method === 'GET') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lng = Number(url.searchParams.get('lng'));
+      const radius = Math.min(2000, Math.max(200, Math.round(Number(url.searchParams.get('radius')) || 800)));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return jsonResponse({ ok: false, error: '缺少有效 lat / lng 參數', stations: [] }, 400);
+      }
+
+      const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)},${radius}`;
+      const now = Date.now();
+      const hit = cachedNearby.get(cacheKey);
+      if (hit && now < hit.expMs) {
+        return jsonResponse({ ...hit.payload, cached: true }, 200, { 'Cache-Control': 'public, max-age=30, s-maxage=45' });
+      }
+
+      const haversineM = (lat1, lng1, lat2, lng2) => {
+        const R = 6371000;
+        const toRad = (d) => (d * Math.PI) / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLng = toRad(lng2 - lng1);
+        const a =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      };
+
+      let stations = [];
+      let errors = [];
+      let source = 'tdx';
+
+      if (hasEnvKeys) {
+        try {
+          const spatial = encodeURIComponent(`nearby(StationPosition, ${lat}, ${lng}, ${radius})`);
+          const { data, errors: epErrs } = await fetchEndpoints(envClientId, envClientSecret, [
+            {
+              key: 'cityStations',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/City/PingtungCounty?$spatialFilter=${spatial}&$format=JSON`
+            },
+            {
+              key: 'interStations',
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/NearBy?$spatialFilter=${spatial}&$format=JSON`
+            }
+          ]);
+          errors = epErrs || [];
+
+          const byName = new Map();
+          const ingest = (list, tdxType) => {
+            toArray(list).forEach((st) => {
+              const name = String(st?.StationName?.Zh_tw || '').trim();
+              const sLat = Number(st?.StationPosition?.PositionLat);
+              const sLng = Number(st?.StationPosition?.PositionLon);
+              if (!name || !Number.isFinite(sLat) || !Number.isFinite(sLng)) return;
+              const dist = haversineM(lat, lng, sLat, sLng);
+              if (dist > radius + 50) return;
+              if (!byName.has(name)) {
+                byName.set(name, { name, lat: sLat, lng: sLng, distance: dist, routes: new Set() });
+              }
+              const rec = byName.get(name);
+              if (dist < rec.distance) {
+                rec.distance = dist;
+                rec.lat = sLat;
+                rec.lng = sLng;
+              }
+              toArray(st?.Stops).forEach((sp) => {
+                const rn = String(sp?.RouteName?.Zh_tw || '').trim();
+                if (rn) rec.routes.add(`${tdxType}:${rn}`);
+              });
+            });
+          };
+
+          ingest(data.cityStations, 'City');
+          ingest(data.interStations, 'InterCity');
+
+          stations = Array.from(byName.values())
+            .map((r) => ({
+              name: r.name,
+              lat: r.lat,
+              lng: r.lng,
+              distance: r.distance,
+              routes: Array.from(r.routes).map((token) => {
+                const [tdxType, number] = token.split(':');
+                return { tdxType, number };
+              })
+            }))
+            .sort((a, b) => a.distance - b.distance);
+        } catch (err) {
+          errors.push(err.message);
+        }
+      }
+
+      if (stations.length === 0) {
+        source = 'local-fallback';
+      }
+
+      const payload = {
+        ok: true,
+        source,
+        configured: hasEnvKeys,
+        radius,
+        stations,
+        errors,
+        fetchedAt: formatTaipeiTime()
+      };
+      if (stations.length > 0) {
+        cachedNearby.set(cacheKey, { payload, expMs: now + NEARBY_CACHE_TTL_MS });
+      }
+      return jsonResponse(
+        { ...payload, cached: false },
+        200,
+        { 'Cache-Control': stations.length > 0 ? 'public, max-age=30, s-maxage=45' : 'no-store' }
+      );
     }
 
     // 4. 雲端自動即時動態端點（全屏東市區公車＋熱門公路客運；或指定 ?type=...&route=... 單一路線）

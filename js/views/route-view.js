@@ -763,25 +763,46 @@ window.RouteView = (() => {
 
     dirBuses.forEach((bus) => {
       const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
+      const accent =
+        crowd.level === 'comfortable' ? '#10b981' : crowd.level === 'moderate' ? '#f59e0b' : '#ef4444';
+      const angle = Math.round(Number(bus.angle) || 0);
       const html = `
-        <div class="leaflet-bus-pin ${crowd.colorClass}">
-          <div class="lbus-arrow" style="transform: rotate(${Math.round(bus.angle)}deg)">▲</div>
-          <div class="lbus-body">🚌 ${bus.plate}</div>
-          <div class="lbus-crowd">${crowd.icon} ${crowd.shortLabel}</div>
+        <div class="leaflet-bus-pin ${crowd.colorClass}" style="--bus-accent:${accent};">
+          <div class="lbus-pill">
+            <span class="lbus-dot"></span>
+            <span class="lbus-plate">${escapeHtml(bus.plate)}</span>
+          </div>
+          <div class="lbus-marker-wrap">
+            <div class="lbus-pulse"></div>
+            <div class="lbus-heading" style="transform: rotate(${angle}deg);">
+              <span class="lbus-heading-arrow"></span>
+            </div>
+            <div class="lbus-circle">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <rect x="4" y="3" width="16" height="14" rx="3.5" fill="${accent}"/>
+                <rect x="6" y="5.5" width="12" height="5.5" rx="1.2" fill="#ffffff" fill-opacity="0.92"/>
+                <circle cx="8" cy="14" r="1.2" fill="#ffffff"/>
+                <circle cx="16" cy="14" r="1.2" fill="#ffffff"/>
+                <rect x="6.2" y="17" width="2.8" height="2.6" rx="1" fill="${accent}"/>
+                <rect x="15" y="17" width="2.8" height="2.6" rx="1" fill="${accent}"/>
+                <rect x="9.5" y="3.8" width="5" height="1" rx="0.5" fill="#ffffff" fill-opacity="0.7"/>
+              </svg>
+            </div>
+          </div>
         </div>
       `;
       const icon = window.L.divIcon({
         className: 'custom-leaflet-bus-icon',
         html,
-        iconSize: [96, 44],
-        iconAnchor: [48, 22]
+        iconSize: [100, 62],
+        iconAnchor: [50, 44]
       });
 
       if (localState.leafletBusMarkers[bus.id]) {
         localState.leafletBusMarkers[bus.id].setLatLng([bus.lat, bus.lng]);
         localState.leafletBusMarkers[bus.id].setIcon(icon);
       } else {
-        const m = window.L.marker([bus.lat, bus.lng], { icon }).addTo(localState.leafletMap);
+        const m = window.L.marker([bus.lat, bus.lng], { icon, zIndexOffset: 500 }).addTo(localState.leafletMap);
         m.on('click', () => window.AppStore.openReportModal(bus.id));
         localState.leafletBusMarkers[bus.id] = m;
       }

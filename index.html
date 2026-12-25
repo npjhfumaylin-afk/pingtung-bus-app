@@ -18,7 +18,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- 頂部品牌導覽列 -->
+    <!-- 頂部品牌導覽列（置中雜誌風） -->
     <header class="app-header">
       <div class="brand-left">
         <img src="assets/app-icon.jpg" alt="屏東公車通圖示" class="brand-logo" />
@@ -35,14 +35,14 @@
       </div>
     </header>
 
-    <!-- TDX 官方即時狀態列 -->
+    <!-- 極細單行即時狀態列 -->
     <div class="sim-control-bar">
       <div class="sim-status-left">
         <span class="live-beacon"></span>
         <span id="simClockText">TDX 官方即時 連線中...</span>
       </div>
       <div class="sim-controls-right">
-        <button id="btnRefreshTdx" class="sim-btn" title="立即重新抓取 TDX 即時動態">↻ 立即更新</button>
+        <button id="btnRefreshTdx" class="sim-btn" title="立即重新抓取即時動態" aria-label="重新整理">↻</button>
       </div>
     </div>
 

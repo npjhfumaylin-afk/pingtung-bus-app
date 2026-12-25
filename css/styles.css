@@ -2165,3 +2165,264 @@ body {
     height: 140px;
   }
 }
+
+
+/* =========================================================
+   簡約海報感：置中雜誌風頂欄 ＋ 滿版風景橫幅 ＋ 嚴格色票
+   ========================================================= */
+
+/* 1. 置中雜誌風頂欄 */
+.app-header {
+  position: relative;
+  background: var(--brand-primary);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-bottom: none;
+}
+
+.brand-left {
+  justify-content: center;
+  text-align: center;
+}
+
+.brand-logo {
+  display: none !important;
+}
+
+.brand-text h1 {
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: 2px;
+  margin: 0;
+}
+
+.brand-text span {
+  font-size: 0.72rem;
+  letter-spacing: 3px;
+  opacity: 0.82;
+  margin-top: 2px;
+}
+
+.header-actions {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  gap: 5px;
+}
+
+.header-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.72rem;
+  background: rgba(255, 253, 249, 0.14);
+  border: 1px solid rgba(255, 253, 249, 0.24);
+  color: rgba(255, 253, 249, 0.92);
+}
+
+.header-icon-btn:hover {
+  background: rgba(255, 253, 249, 0.26);
+}
+
+/* 極細單行淺灰即時狀態列 */
+.sim-control-bar {
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-color);
+  padding: 4px 14px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  min-height: 28px;
+}
+
+.live-beacon {
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 2px rgba(92, 145, 114, 0.22);
+}
+
+#btnRefreshTdx.sim-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  line-height: 1;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+#btnRefreshTdx.sim-btn:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+/* 2. 滿版風景橫幅直貼頂欄 */
+.app-main {
+  overflow-x: hidden;
+  padding: 14px 14px 24px;
+}
+
+.landmark-banner {
+  margin: -14px -14px 2px;
+  width: calc(100% + 28px);
+  height: 176px;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+.landmark-pill {
+  left: 14px;
+  bottom: 12px;
+  padding: 3px 11px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  background: rgba(255, 253, 249, 0.88);
+  color: #1F4E4A;
+}
+
+@media (max-width: 560px) {
+  .landmark-banner {
+    height: 164px;
+  }
+}
+
+/* 3. 移除開發期雜訊與多層厚重外框 */
+.pill-badge {
+  display: none !important;
+}
+
+.hero-search-card,
+.panel-card,
+.route-list-card,
+.nearby-stop-card,
+.itinerary-card,
+.bus-mini-status,
+.fav-item-row {
+  box-shadow: 0 2px 8px rgba(31, 78, 74, 0.05);
+  border: 1px solid var(--border-color);
+}
+
+.card-subtitle {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin: 4px 0 8px;
+}
+
+.preset-loc-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.preset-label {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+#presetLocChips,
+#popularTripsChips {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+#presetLocChips::-webkit-scrollbar,
+#popularTripsChips::-webkit-scrollbar {
+  display: none;
+}
+
+#presetLocChips .chip-btn,
+#popularTripsChips .chip-btn {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  padding: 4px 10px;
+}
+
+/* 4. 嚴格統一四色色票（移除紫／亮橘等雜色） */
+#radiusChips .chip-btn.active {
+  background: var(--brand-accent);
+  border-color: var(--brand-accent);
+  color: #FFFDF9;
+}
+
+#btnUseRealGps.btn-primary-sm {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: #FFFDF9;
+}
+
+.route-num-badge[style*="#f77f00"],
+.route-num-badge[style*="#F77F00"],
+.route-num-badge[style*="#c06344"] {
+  background: #C06344 !important;
+}
+
+.route-num-badge[style*="#d97706"],
+.route-num-badge[style*="#D97706"],
+.route-num-badge[style*="#f59e0b"] {
+  background: #D48A2D !important;
+}
+
+.route-num-badge[style*="#0077b6"],
+.route-num-badge[style*="#0369a1"],
+.route-num-badge[style*="#0f766e"] {
+  background: #1F4E4A !important;
+}
+
+.eta-badge.arriving,
+.eta-badge.soon,
+.crowd-pill.crowd-comfortable {
+  background: #EAF3EC;
+  color: #3E7253;
+}
+
+.eta-badge.countdown,
+.crowd-pill.crowd-moderate {
+  background: #FBF1DF;
+  color: #A86A1B;
+}
+
+.crowd-pill.crowd-crowded {
+  background: #F9E9E4;
+  color: #A84A2D;
+}
+
+.it-price-tag,
+.fav-heart-btn {
+  color: #C06344;
+}
+
+/* 卡片內所有數字統一等寬對齊 */
+.eta-badge,
+.it-price-tag,
+.mb-plate,
+.bms-plate,
+.stop-seq-num,
+.route-num-badge,
+.count-badge,
+.rf-time,
+.ebus-stop-num,
+.metric-chip,
+.stop-distance,
+.gps-coords {
+  font-variant-numeric: tabular-nums;
+}

@@ -14,7 +14,7 @@ window.AppStore = (() => {
   };
 
   const state = {
-    activeTab: 'routes',
+    activeTab: 'home',
     favRoutes: loadJson(STORAGE_KEYS.favRoutes, ['509', '505']),
     favStopRoutes: loadJson(STORAGE_KEYS.favStops, [
       { routeId: '509', stopId: 'PT_STATION', dir: 'outbound' },
@@ -136,15 +136,41 @@ window.AppStore = (() => {
   // --- 頁面導航 ---
   state.tabScrollTop = {};
 
+  function tabToHash(tabName) {
+    return tabName === 'crowding' ? 'crowd' : tabName;
+  }
+
+  function hashToTab(hashStr) {
+    const clean = String(hashStr || '').replace(/^#/, '').trim().toLowerCase();
+    if (clean === 'crowd' || clean === 'crowding') return 'crowding';
+    if (['home', 'routes', 'nearby', 'planner', 'favorites'].includes(clean)) return clean;
+    return 'home';
+  }
+
   function setTab(tabName, options = {}) {
     const main = document.getElementById('appMain');
     if (main && state.activeTab) {
       state.tabScrollTop[state.activeTab] = main.scrollTop;
     }
     state.activeTab = tabName;
+    const shell = document.querySelector('.app-shell');
+    if (shell) shell.setAttribute('data-active-tab', tabName);
+
     document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
+
+    if (!options.fromHash) {
+      const nextHash = `#${tabToHash(tabName)}`;
+      if (window.location.hash !== nextHash) {
+        try {
+          window.history.pushState({ tab: tabName }, '', nextHash);
+        } catch {
+          window.location.hash = nextHash;
+        }
+      }
+    }
+
     renderActiveView(true);
     if (main) {
       if (options.restoreScroll && typeof state.tabScrollTop[tabName] === 'number') {
@@ -166,6 +192,8 @@ window.AppStore = (() => {
 
   function getActiveViewModule() {
     switch (state.activeTab) {
+      case 'home':
+        return window.HomeView;
       case 'routes':
         return window.RouteView;
       case 'nearby':
@@ -177,7 +205,7 @@ window.AppStore = (() => {
       case 'favorites':
         return window.FavoritesView;
       default:
-        return window.RouteView;
+        return window.HomeView;
     }
   }
 
@@ -351,9 +379,12 @@ window.AppStore = (() => {
     if (clockEl) {
       const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
       const syncTime = window.BusSimulator.state.tdxConfig.lastSyncTime;
-      clockEl.textContent = window.BusSimulator.state.tdxConfig.enabled
+      const text = window.BusSimulator.state.tdxConfig.enabled
         ? `TDX 官方即時 (${syncTime ? syncTime.slice(0, 5) : nowStr})`
         : `TDX 官方即時 連線中 (${nowStr})`;
+      clockEl.textContent = text;
+      const homeClockEl = document.getElementById('homeClockText');
+      if (homeClockEl) homeClockEl.textContent = text;
     }
   }
 
@@ -413,20 +444,44 @@ window.AppStore = (() => {
     document.getElementById('closeReportModalBtn')?.addEventListener('click', closeReportModal);
     document.getElementById('closeTimetableModalBtn')?.addEventListener('click', closeTimetableModal);
 
+    // 返回首頁入口（房子圖示按鈕 + 點擊標題）
+    document.getElementById('homeBackBtn')?.addEventListener('click', () => setTab('home'));
+    const brandHome = document.getElementById('brandHomeTrigger');
+    if (brandHome) {
+      brandHome.addEventListener('click', () => setTab('home'));
+      brandHome.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setTab('home');
+        }
+      });
+    }
+
+    // 支援瀏覽器上一頁 / URL hash 切換
+    window.addEventListener('hashchange', () => {
+      const next = hashToTab(window.location.hash);
+      if (next !== state.activeTab) {
+        if (next === 'routes') window.RouteView.showAllRoutes();
+        setTab(next, { fromHash: true, restoreScroll: true });
+      }
+    });
+
     // 純 TDX 即時模式：立即更新按鈕
-    document.getElementById('btnRefreshTdx')?.addEventListener('click', async () => {
+    const refreshTdx = async () => {
       const btn = document.getElementById('btnRefreshTdx');
-      if (btn) btn.textContent = '更新中...';
+      if (btn) btn.textContent = '…';
       const res = await window.BusSimulator.tryAutoConnectCloudTdx();
       const active = window.BusSimulator.state.activeDetailRoute;
       if (active && active.tdxType === 'InterCity') {
         await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
       }
-      if (btn) btn.textContent = '↻ 立即更新';
+      if (btn) btn.textContent = '↻';
       syncModeToolbarUi();
       renderActiveView(true);
       showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
-    });
+    };
+    window.AppStore.refreshTdx = refreshTdx;
+    document.getElementById('btnRefreshTdx')?.addEventListener('click', refreshTdx);
 
     // 點擊彈窗遮罩關閉
     document.querySelectorAll('.modal-backdrop').forEach((m) => {
@@ -448,7 +503,22 @@ window.AppStore = (() => {
       showToast(res.message, 3500);
     });
 
-    // 初次渲染
+    // 初次渲染（依 URL hash 決定，預設為 home 主介面）
+    const initialTab = hashToTab(window.location.hash);
+    state.activeTab = initialTab;
+    const shell = document.querySelector('.app-shell');
+    if (shell) shell.setAttribute('data-active-tab', initialTab);
+    if (initialTab === 'routes') window.RouteView.showAllRoutes();
+    document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === initialTab);
+    });
+    if (!window.location.hash) {
+      try {
+        window.history.replaceState({ tab: initialTab }, '', `#${tabToHash(initialTab)}`);
+      } catch {
+        // ignore history error
+      }
+    }
     syncModeToolbarUi();
     renderActiveView(true);
 
@@ -494,6 +564,7 @@ window.AppStore = (() => {
     closeReportModal,
     openTimetableModal,
     getEtaBadgeClass,
-    showToast
+    showToast,
+    refreshTdx: () => document.getElementById('btnRefreshTdx')?.click()
   };
 })();

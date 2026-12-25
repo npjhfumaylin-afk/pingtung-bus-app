@@ -17,10 +17,17 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" data-active-tab="home">
     <!-- 頂部品牌導覽列（置中雜誌風） -->
     <header class="app-header">
-      <div class="brand-left">
+      <button id="homeBackBtn" class="header-home-btn" title="返回首頁" aria-label="返回首頁">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5" />
+          <path d="M5 9.5V20h14V9.5" />
+        </svg>
+      </button>
+
+      <div class="brand-left" id="brandHomeTrigger" role="button" tabindex="0" title="返回首頁">
         <img src="assets/app-icon.jpg" alt="屏東公車通圖示" class="brand-logo" />
         <div class="brand-text">
           <h1>屏東公車通</h1>
@@ -32,6 +39,17 @@
         <button id="toggleFontBtn" class="header-icon-btn" title="切換大字體模式">A+</button>
         <button id="toggleThemeBtn" class="header-icon-btn" title="切換深淺色主題">🌙</button>
         <button id="openSettingsBtn" class="header-icon-btn" title="TDX API 與架構設定">⚙️</button>
+      </div>
+
+      <div class="home-header-search" id="homeHeaderSearchWrap">
+        <span class="hhs-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+        </span>
+        <input id="homeQuickSearchInput" type="search" autocomplete="off" placeholder="搜尋路線編號或站牌名稱" />
+        <div id="homeQuickSearchList" class="home-search-dropdown" style="display:none;"></div>
       </div>
     </header>
 
@@ -181,6 +199,7 @@
   <script src="js/engine/bus-simulator.js"></script>
   <script src="js/engine/esp32-lab.js"></script>
   <script src="js/engine/route-planner.js"></script>
+  <script src="js/views/home-view.js"></script>
   <script src="js/views/route-view.js"></script>
   <script src="js/views/nearby-view.js"></script>
   <script src="js/views/planner-view.js"></script>

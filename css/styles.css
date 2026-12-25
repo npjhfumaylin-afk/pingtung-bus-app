@@ -2426,3 +2426,309 @@ body {
 .gps-coords {
   font-variant-numeric: tabular-nums;
 }
+
+
+/* =========================================================
+   首頁主介面（home-view）＋ 返回首頁按鈕 ＋ 頂欄搜尋框
+   ========================================================= */
+
+.header-home-btn {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(255, 253, 249, 0.14);
+  border: 1px solid rgba(255, 253, 249, 0.24);
+  color: rgba(255, 253, 249, 0.94);
+  cursor: pointer;
+}
+
+.header-home-btn:hover {
+  background: rgba(255, 253, 249, 0.26);
+}
+
+#brandHomeTrigger {
+  cursor: pointer;
+}
+
+/* 頂欄快速搜尋框：僅在首頁顯示 */
+.home-header-search {
+  display: none;
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  margin-top: 10px;
+}
+
+.home-header-search .hhs-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.home-header-search input {
+  width: 100%;
+  height: 38px;
+  padding: 0 14px 0 36px;
+  border: none;
+  border-radius: 999px;
+  background: #FFFDF9;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  outline: none;
+}
+
+.home-header-search input::placeholder {
+  color: #8A8175;
+}
+
+.home-search-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #FFFDF9;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(31, 78, 74, 0.16);
+  z-index: 60;
+}
+
+.home-search-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid #F1EAE0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-search-item:last-child {
+  border-bottom: none;
+}
+
+.home-search-item:hover {
+  background: #FAF6F0;
+}
+
+.hs-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #FFFDF9;
+  font-variant-numeric: tabular-nums;
+}
+
+.hs-badge.city { background: #1F4E4A; }
+.hs-badge.intercity { background: #C06344; }
+.hs-badge.stop { background: #2E669E; }
+
+.hs-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-search-empty {
+  padding: 12px;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+/* home 分頁狀態切換：隱藏底部導覽、返回首頁鈕、外部狀態列；顯示頂欄搜尋 */
+.app-shell[data-active-tab="home"] .bottom-nav,
+.app-shell[data-active-tab="home"] .header-home-btn,
+.app-shell[data-active-tab="home"] > .sim-control-bar {
+  display: none;
+}
+
+.app-shell[data-active-tab="home"] .home-header-search {
+  display: block;
+}
+
+/* 首頁橫幅下方極細狀態列 */
+.home-status-bar {
+  margin: -12px -14px 2px;
+  width: calc(100% + 28px);
+}
+
+.home-refresh-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  line-height: 1;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.home-refresh-btn:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+/* 5 大功能入口卡片：1 寬幅 + 2×2 網格 */
+.home-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.home-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px 14px;
+  border-radius: 16px;
+  background: #FFFDF9;
+  border: 1px solid #E8E0D4;
+  box-shadow: 0 2px 8px rgba(31, 78, 74, 0.05);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.home-card:hover {
+  border-color: rgba(31, 78, 74, 0.3);
+  box-shadow: 0 6px 16px rgba(31, 78, 74, 0.09);
+}
+
+.home-card:active {
+  transform: scale(0.985);
+}
+
+.home-card-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 16px;
+  border-left: 4px solid #1F4E4A;
+}
+
+.home-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-card-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.home-card-icon.tone-primary {
+  background: rgba(31, 78, 74, 0.1);
+  color: #1F4E4A;
+}
+
+.home-card-icon.tone-accent {
+  background: rgba(192, 99, 68, 0.12);
+  color: #C06344;
+}
+
+.home-card-icon.tone-amber {
+  background: rgba(212, 138, 45, 0.14);
+  color: #D48A2D;
+}
+
+.home-card-icon.tone-green {
+  background: rgba(92, 145, 114, 0.14);
+  color: #5C9172;
+}
+
+.home-card-title {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #1E2826;
+  letter-spacing: 0.3px;
+}
+
+.home-card-sub {
+  font-size: 0.78rem;
+  color: #7C7367;
+  line-height: 1.35;
+}
+
+.home-card-arrow {
+  font-size: 1.5rem;
+  color: #B4AA9D;
+  line-height: 1;
+}
+
+/* 底部最多 3 個常用捷徑（無收藏時不顯示） */
+.home-shortcuts {
+  margin-top: 2px;
+}
+
+.home-shortcuts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.home-shortcut-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #FFFDF9;
+  border: 1px solid #E8E0D4;
+  color: #4D5956;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-shortcut-pill:hover {
+  border-color: #1F4E4A;
+  color: #1F4E4A;
+}
+
+.hsp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.hsp-dot.city { background: #1F4E4A; }
+.hsp-dot.intercity { background: #C06344; }
+.hsp-dot.stop { background: #2E669E; }

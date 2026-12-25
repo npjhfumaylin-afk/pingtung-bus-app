@@ -9,8 +9,8 @@ window.RouteView = (() => {
   const localState = {
     query: '',
     category: 'all',
-    selectedRouteId: '509', // 預設直接進入熱門 509 路，也可點返回看全部列表（或保留列表模式切換）
-    showListMode: false,
+    selectedRouteId: null,
+    showListMode: true,
     selectedDir: 'outbound',
     visualMode: 'timeline', // 'timeline' | 'map'
     mapEngine: 'auto', // 'auto' (Leaflet優先，離線降級SVG) | 'svg'
@@ -232,6 +232,7 @@ window.RouteView = (() => {
     const dirBuses = window.BusSimulator.getDisplayBuses(route.id, localState.selectedDir);
 
     const returnLabels = {
+      home: '◀ 返回首頁',
       nearby: '◀ 返回附近站牌',
       favorites: '◀ 返回我的最愛',
       planner: '◀ 返回起訖規劃',
@@ -1230,9 +1231,13 @@ window.RouteView = (() => {
     localState.showListMode = true;
   }
 
+  function setQuery(q) {
+    localState.query = String(q || '');
+  }
+
   function escapeHtml(str) {
     return String(str).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
 
-  return { render, updateLive, openRoute, showAllRoutes };
+  return { render, updateLive, openRoute, showAllRoutes, setQuery };
 })();

@@ -111,7 +111,7 @@ window.CrowdingLabView = (() => {
                       <span class="bms-route">${b.routeNumber} 路</span>
                       <span class="bms-plate">${b.plate}</span>
                     </div>
-                    <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong> (~${b.occupancy}人)</div>
+                    <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
                     <div class="bms-src">${src}</div>
                   </div>
                 `;
@@ -126,27 +126,31 @@ window.CrowdingLabView = (() => {
             <h3>💬 最新乘客回報紀錄</h3>
           </div>
           <div class="reports-feed" id="reportsFeedList">
-            ${reports
-              .map((rep) => {
-                const cls =
-                  rep.level === 'comfortable'
-                    ? 'crowd-comfortable'
-                    : rep.level === 'moderate'
-                    ? 'crowd-moderate'
-                    : 'crowd-crowded';
-                const icon = rep.level === 'comfortable' ? '🟢' : rep.level === 'moderate' ? '🟡' : '🔴';
-                return `
-                  <div class="report-feed-item">
-                    <div class="rf-left">
-                      <span class="crowd-pill ${cls}">${icon} ${rep.routeNumber}路 (${rep.plate})</span>
-                      <span class="rf-dir">${rep.dirLabel}</span>
-                      <p class="rf-note">${escapeHtml(rep.note)}</p>
-                    </div>
-                    <span class="rf-time">${rep.time}</span>
-                  </div>
-                `;
-              })
-              .join('')}
+            ${
+              reports.length === 0
+                ? `<div class="empty-hint" style="padding:18px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">目前尚無乘客即時回報，歡迎搭車時點擊上方回報分享車內人潮！</div>`
+                : reports
+                    .map((rep) => {
+                      const cls =
+                        rep.level === 'comfortable'
+                          ? 'crowd-comfortable'
+                          : rep.level === 'moderate'
+                          ? 'crowd-moderate'
+                          : 'crowd-crowded';
+                      const icon = rep.level === 'comfortable' ? '🟢' : rep.level === 'moderate' ? '🟡' : '🔴';
+                      return `
+                        <div class="report-feed-item">
+                          <div class="rf-left">
+                            <span class="crowd-pill ${cls}">${icon} ${rep.routeNumber}路 (${rep.plate})</span>
+                            <span class="rf-dir">${rep.dirLabel}</span>
+                            <p class="rf-note">${escapeHtml(rep.note)}</p>
+                          </div>
+                          <span class="rf-time">${rep.time}</span>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
           </div>
         </div>
       </div>
@@ -432,7 +436,7 @@ window.CrowdingLabView = (() => {
                 <span class="bms-route">${b.routeNumber} 路</span>
                 <span class="bms-plate">${b.plate}</span>
               </div>
-              <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong> (~${b.occupancy}人)</div>
+              <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
               <div class="bms-src">${src}</div>
             </div>
           `;

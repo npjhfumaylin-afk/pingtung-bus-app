@@ -200,6 +200,10 @@ window.BusSimulator = (() => {
 
       const synthPlate = entry.plate && !usedPlates.has(entry.plate) ? entry.plate : '進站中';
       usedPlates.add(synthPlate);
+      const estCrowd = estimateCrowdByContext(route.number, route.name);
+      const latestRep = findLatestReportForBus(route.number, synthPlate);
+      const occ = latestRep ? (latestRep.level === 'crowded' ? 42 : latestRep.level === 'moderate' ? 26 : 12) : estCrowd.occupancy;
+      const cSrc = latestRep ? 'crowd' : 'estimated';
       result.push({
         id: `${route.id}_EST_${dir}_${idx}`,
         routeId: route.id,
@@ -212,10 +216,11 @@ window.BusSimulator = (() => {
         lat: s ? s.lat : 22.6693,
         lng: s ? s.lng : 120.4862,
         angle: 0,
-        occupancy: 18,
-        crowdingSource: 'official',
+        occupancy: occ,
+        crowdingLevel: latestRep ? latestRep.level : estCrowd.level,
+        crowdingSource: cSrc,
         isInferred: true,
-        reportCount: 0,
+        reportCount: latestRep ? latestRep.count : 0,
         lastUpdated: state.tdxConfig.lastSyncTime || new Date().toLocaleTimeString('zh-TW', { hour12: false })
       });
     }
@@ -250,35 +255,7 @@ window.BusSimulator = (() => {
       });
     });
 
-    state.crowdReports = [
-      {
-        id: 'rep_1',
-        routeNumber: '509',
-        plate: 'EAL-0962',
-        dirLabel: '去程 往 生機系',
-        level: 'moderate',
-        note: '屏東大學站上車多人，還有少許站位',
-        time: '2 分鐘前'
-      },
-      {
-        id: 'rep_2',
-        routeNumber: '9189',
-        plate: 'KKA-8891',
-        dirLabel: '南下 往 小灣(墾丁)',
-        level: 'crowded',
-        note: '大型行李箱佔滿走道，建議等下一班',
-        time: '4 分鐘前'
-      },
-      {
-        id: 'rep_3',
-        routeNumber: '505',
-        plate: 'KKB-1501',
-        dirLabel: '去程 往 永大路',
-        level: 'comfortable',
-        note: '冷氣很涼，後排還有很多空位',
-        time: '6 分鐘前'
-      }
-    ];
+    state.crowdReports = loadCrowdReports();
 
     rebuildTimetableBuses();
     syncActiveBusPool();
@@ -433,6 +410,118 @@ window.BusSimulator = (() => {
     return routes.find((r) => r.id === routeId) || null;
   }
 
+  const CROWD_REPORTS_KEY = 'ptbus_crowd_reports_v1';
+
+  function loadCrowdReports() {
+    try {
+      const raw = localStorage.getItem(CROWD_REPORTS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCrowdReports(list) {
+    try {
+      localStorage.setItem(CROWD_REPORTS_KEY, JSON.stringify(list || []));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function findLatestReportForBus(routeNumber, plate) {
+    const matches = (state.crowdReports || []).filter(
+      (r) => String(r.plate) === String(plate) && String(r.routeNumber) === String(routeNumber)
+    );
+    if (matches.length === 0) return null;
+    return { level: matches[0].level, count: matches.length, note: matches[0].note };
+  }
+
+  function getTaipeiTimeParts(now = new Date()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Taipei',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(now);
+      const map = {};
+      parts.forEach((p) => { map[p.type] = p.value; });
+      const wkMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const day = wkMap[map.weekday] ?? now.getDay();
+      const hour = Number(map.hour) % 24;
+      const minute = Number(map.minute);
+      return { day, isWeekend: day === 0 || day === 6, mins: hour * 60 + minute };
+    } catch {
+      const d = now instanceof Date ? now : new Date();
+      const day = d.getDay();
+      return { day, isWeekend: day === 0 || day === 6, mins: d.getHours() * 60 + d.getMinutes() };
+    }
+  }
+
+  function levelToCrowdMeta(level) {
+    if (level === 'crowded') {
+      return { level: 'crowded', label: '客滿(擠不上)', shortLabel: '客滿', icon: '🔴', colorClass: 'crowd-crowded', occupancy: 42 };
+    }
+    if (level === 'moderate') {
+      return { level: 'moderate', label: '微擠(有站位)', shortLabel: '微擠', icon: '🟡', colorClass: 'crowd-moderate', occupancy: 26 };
+    }
+    return { level: 'comfortable', label: '有座位', shortLabel: '寬敞', icon: '🟢', colorClass: 'crowd-comfortable', occupancy: 12 };
+  }
+
+  /**
+   * 依台灣時間（星期幾、時段）與路線特性推估擁擠度（無真人回報與 ESP32 時使用）
+   */
+  function estimateCrowdByContext(routeId, routeName = '', now = new Date()) {
+    const rid = String(routeId || '').trim();
+    const rname = String(routeName || '').trim();
+    const { isWeekend, mins } = getTaipeiTimeParts(now);
+    const inRange = (startHHMM, endHHMM) => {
+      const [sh, sm] = startHHMM.split(':').map(Number);
+      const [eh, em] = endHHMM.split(':').map(Number);
+      return mins >= sh * 60 + sm && mins <= eh * 60 + em;
+    };
+
+    // 1. 學生專車／校園專車（最高優先）
+    const isBranchLetter = /[A-Za-z]$/.test(rid);
+    const isSchoolKeyword = /(專車|校園|學校|高中|高職|科大|大學)/.test(rname);
+    if (isBranchLetter || isSchoolKeyword) {
+      const level = !isWeekend && (inRange('06:30', '08:10') || inRange('16:00', '17:45')) ? 'crowded' : 'comfortable';
+      return { ...levelToCrowdMeta(level), source: 'estimated' };
+    }
+
+    // 2. 大專通學線
+    const collegeRoutes = ['509', '510', '512', '519', '520'];
+    if (collegeRoutes.includes(rid)) {
+      if (!isWeekend && (inRange('07:00', '08:30') || inRange('16:30', '18:30'))) {
+        const peakLevel = inRange('07:20', '08:05') || inRange('17:00', '17:50') ? 'crowded' : 'moderate';
+        return { ...levelToCrowdMeta(peakLevel), source: 'estimated' };
+      }
+      return { ...levelToCrowdMeta('comfortable'), source: 'estimated' };
+    }
+
+    // 3. 通勤公路線（8201、8202、8227、8230–8239）
+    const numId = Number(rid);
+    const isCommuterHighway =
+      ['8201', '8202', '8227'].includes(rid) || (Number.isInteger(numId) && numId >= 8230 && numId <= 8239);
+    if (isCommuterHighway) {
+      const level = !isWeekend && (inRange('06:45', '08:15') || inRange('17:00', '18:30')) ? 'moderate' : 'comfortable';
+      return { ...levelToCrowdMeta(level), source: 'estimated' };
+    }
+
+    // 4. 觀光線
+    const touristRoutes = ['9189', '9188', '9127', '9117'];
+    if (touristRoutes.includes(rid)) {
+      const level = isWeekend && (inRange('09:00', '12:00') || inRange('15:00', '18:30')) ? 'moderate' : 'comfortable';
+      return { ...levelToCrowdMeta(level), source: 'estimated' };
+    }
+
+    return { ...levelToCrowdMeta('comfortable'), source: 'estimated' };
+  }
+
   function getCrowdingInfo(occupancy) {
     if (occupancy <= 18) {
       return {
@@ -466,8 +555,8 @@ window.BusSimulator = (() => {
 
   function getSourceBadge(source, reportCount) {
     if (source === 'esp32') return '📡 ESP32 無線感測';
-    if (source === 'crowd') return `🙋 群眾回報 (${reportCount || 1} 筆)`;
-    return '🏛️ 官方車機回傳';
+    if (source === 'crowd') return `🙋 乘客回報 (${reportCount || 1} 筆)`;
+    return '📊 依時段與路線推估';
   }
 
   /**
@@ -736,6 +825,7 @@ window.BusSimulator = (() => {
       time: '剛剛'
     });
     if (state.crowdReports.length > 15) state.crowdReports.pop();
+    saveCrowdReports(state.crowdReports);
 
     notify();
     return true;
@@ -915,6 +1005,11 @@ window.BusSimulator = (() => {
         return; // 無法精準定位站序時不要預設塞到 index 0
       }
 
+      const estCrowd = estimateCrowdByContext(route.number, route.name);
+      const latestRep = findLatestReportForBus(route.number, b.PlateNumb);
+      const occ = latestRep ? (latestRep.level === 'crowded' ? 42 : latestRep.level === 'moderate' ? 26 : 12) : estCrowd.occupancy;
+      const cSrc = latestRep ? 'crowd' : 'estimated';
+
       nextTdxBuses.push({
         id: `${route.id}_${b.PlateNumb}`,
         routeId: route.id,
@@ -928,9 +1023,10 @@ window.BusSimulator = (() => {
         lat: b.BusPosition.PositionLat,
         lng: b.BusPosition.PositionLon,
         angle: b.Azimuth || 0,
-        occupancy: 18,
-        crowdingSource: 'official',
-        reportCount: 0,
+        occupancy: occ,
+        crowdingLevel: latestRep ? latestRep.level : estCrowd.level,
+        crowdingSource: cSrc,
+        reportCount: latestRep ? latestRep.count : 0,
         lastUpdated: json.fetchedAt || new Date().toLocaleTimeString('zh-TW', { hour12: false })
       });
     });
@@ -1314,6 +1410,7 @@ window.BusSimulator = (() => {
     getRouteById,
     getStopOffsetMinutes,
     getCrowdingInfo,
+    estimateCrowdByContext,
     getSourceBadge,
     getStopEta,
     getDisplayBuses,

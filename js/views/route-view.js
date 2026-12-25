@@ -364,7 +364,7 @@ window.RouteView = (() => {
             <div class="moving-bus-icon">🚌</div>
             <div class="moving-bus-bubble">
               <span class="mb-plate">${bus.plate}</span>
-              <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel} (~${bus.occupancy}人)</span>
+              <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
             </div>
           </div>
         `;
@@ -1148,7 +1148,7 @@ window.RouteView = (() => {
             el.className = `timeline-moving-bus ${crowd.colorClass}`;
             el.style.top = `${pctFromTop}px`;
             const crowdSpan = el.querySelector('.mb-crowd');
-            if (crowdSpan) crowdSpan.textContent = `${crowd.icon} ${crowd.shortLabel} (~${bus.occupancy}人)`;
+            if (crowdSpan) crowdSpan.textContent = `${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
           });
         } else {
           busesLayer.innerHTML = dirBuses
@@ -1161,7 +1161,7 @@ window.RouteView = (() => {
                   <div class="moving-bus-icon">🚌</div>
                   <div class="moving-bus-bubble">
                     <span class="mb-plate">${bus.plate}</span>
-                    <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel} (~${bus.occupancy}人)</span>
+                    <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
                   </div>
                 </div>
               `;

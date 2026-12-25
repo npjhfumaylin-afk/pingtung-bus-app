@@ -150,6 +150,10 @@ window.PlannerView = (() => {
 
     container.innerHTML = `
       <div class="section-stack">
+        <div class="landmark-banner banner-hengchun">
+          <img src="assets/banners/hengchun.jpg" alt="屏東・恆春古城" loading="lazy" onerror="this.style.display='none'" />
+          <span class="landmark-pill">屏東・恆春古城</span>
+        </div>
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>🧭 起訖點路線與票價規劃</h2>

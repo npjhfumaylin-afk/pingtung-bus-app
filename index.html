@@ -4,7 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>屏東公車通 - 即時動態與智慧擁擠度 APP</title>
-  <meta name="theme-color" content="#0077B6" />
+  <meta name="theme-color" content="#1F4E4A" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/jpeg" href="assets/app-icon.jpg" />
   <link rel="apple-touch-icon" href="assets/app-icon.jpg" />
@@ -21,7 +24,7 @@
         <img src="assets/app-icon.jpg" alt="屏東公車通圖示" class="brand-logo" />
         <div class="brand-text">
           <h1>屏東公車通</h1>
-          <span>即時動態 • 擁擠回報 • ESP32 AIoT</span>
+          <span>國境之南</span>
         </div>
       </div>
 
@@ -48,26 +51,55 @@
       <div id="appViewRoot"></div>
     </main>
 
-    <!-- 底部 App 導覽分頁列（依對話規劃之 5 大核心功能配置） -->
+    <!-- 底部 App 導覽分頁列（簡約線性 SVG 圖示） -->
     <nav class="bottom-nav" aria-label="主功能選單">
       <button class="nav-tab-btn active" data-tab="routes">
-        <span class="nav-icon">🚌</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="3" width="16" height="14" rx="3" />
+            <path d="M4 10h16" />
+            <path d="M8 20l1-3M16 20l-1-3" />
+            <circle cx="8" cy="14" r="1" fill="currentColor" stroke="none" />
+            <circle cx="16" cy="14" r="1" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
         <span class="nav-label">即時路線</span>
       </button>
       <button class="nav-tab-btn" data-tab="nearby">
-        <span class="nav-icon">📍</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z" />
+            <circle cx="12" cy="11" r="2.2" />
+          </svg>
+        </span>
         <span class="nav-label">附近站牌</span>
       </button>
       <button class="nav-tab-btn" data-tab="planner">
-        <span class="nav-icon">🧭</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <polygon points="15.5,8.5 13.5,13.5 8.5,15.5 10.5,10.5" />
+          </svg>
+        </span>
         <span class="nav-label">起訖規劃</span>
       </button>
       <button class="nav-tab-btn" data-tab="crowding">
-        <span class="nav-icon">👥</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="8" r="3" />
+            <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+            <circle cx="17" cy="9" r="2.2" />
+            <path d="M16 14.2c2.2.3 4 1.9 4 4.3" />
+          </svg>
+        </span>
         <span class="nav-label">擁擠/感測</span>
       </button>
       <button class="nav-tab-btn" data-tab="favorites">
-        <span class="nav-icon">⭐</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 0 0-7.4 7.4L12 21l8.8-8a5.2 5.2 0 0 0 0-7.4z" />
+          </svg>
+        </span>
         <span class="nav-label">我的最愛</span>
       </button>
     </nav>

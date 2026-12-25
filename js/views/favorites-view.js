@@ -13,6 +13,10 @@ window.FavoritesView = (() => {
 
     container.innerHTML = `
       <div class="section-stack">
+        <div class="landmark-banner banner-eluanbi">
+          <img src="assets/banners/eluanbi.jpg" alt="屏東・鵝鑾鼻" loading="lazy" onerror="this.style.display='none'" />
+          <span class="landmark-pill">屏東・鵝鑾鼻</span>
+        </div>
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>⭐ 我的最愛與通勤捷徑</h2>
@@ -90,7 +94,9 @@ window.FavoritesView = (() => {
             </div>
             <div class="fav-item-right">
               <span class="${window.AppStore.getEtaBadgeClass(eta, false)}">${eta?.statusText || '--'}</span>
-              <button class="mini-icon-btn active" data-remove-fav-stop="${item.routeId}|${item.stopId}|${item.dir}" title="移除">✕</button>
+              <button class="fav-heart-btn" data-remove-fav-stop="${item.routeId}|${item.stopId}|${item.dir}" title="取消收藏" aria-label="取消收藏">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              </button>
             </div>
           </div>
         `;
@@ -124,7 +130,9 @@ window.FavoritesView = (() => {
             </div>
             <div class="fav-item-right">
               <button class="btn-outline-xs">查看動態</button>
-              <button class="mini-icon-btn active" data-remove-fav-route="${rid}" title="移除">✕</button>
+              <button class="fav-heart-btn" data-remove-fav-route="${rid}" title="取消收藏" aria-label="取消收藏">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              </button>
             </div>
           </div>
         `;

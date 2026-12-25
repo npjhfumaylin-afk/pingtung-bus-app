@@ -178,6 +178,10 @@ window.NearbyView = (() => {
 
     container.innerHTML = `
       <div class="section-stack">
+        <div class="landmark-banner banner-victory">
+          <img src="assets/banners/victory.jpg" alt="屏東・勝利星村" loading="lazy" onerror="this.style.display='none'" />
+          <span class="landmark-pill">屏東・勝利星村</span>
+        </div>
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>📍 附近站牌與即時來車</h2>

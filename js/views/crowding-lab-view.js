@@ -78,6 +78,10 @@ window.CrowdingLabView = (() => {
   function render(container) {
     container.innerHTML = `
       <div class="section-stack">
+        <div class="landmark-banner banner-dawu">
+          <img src="assets/banners/dawu.jpg" alt="屏東・北大武山" loading="lazy" onerror="this.style.display='none'" />
+          <span class="landmark-pill">屏東・北大武山</span>
+        </div>
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>👥 車內擁擠度與 AIoT 感測中心</h2>

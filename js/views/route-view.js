@@ -55,6 +55,10 @@ window.RouteView = (() => {
 
     container.innerHTML = `
       <div class="section-stack">
+        <div class="landmark-banner banner-dapeng">
+          <img src="assets/banners/dapeng.jpg" alt="屏東・大鵬灣" loading="lazy" onerror="this.style.display='none'" />
+          <span class="landmark-pill">屏東・大鵬灣</span>
+        </div>
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>🚌 屏東公車路線查詢</h2>

@@ -61,7 +61,7 @@ window.RouteView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>🚌 屏東公車路線查詢</h2>
+            <h2>${window.Icons.svg('bus')} 屏東公車路線查詢</h2>
             ${
               !window.BusSimulator.state.tdxConfig.enabled
                 ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
@@ -69,7 +69,7 @@ window.RouteView = (() => {
             }
           </div>
           <div class="search-input-wrap">
-            <span class="search-icon">🔍</span>
+            <span class="search-icon">${window.Icons.svg('search')}</span>
             <input
               id="routeSearchInput"
               type="search"
@@ -96,7 +96,7 @@ window.RouteView = (() => {
           ${
             filtered.length === 0
               ? `<div class="empty-state">
-                  <div class="empty-emoji">🚏</div>
+                  <div class="empty-emoji">${window.Icons.svg('signpost')}</div>
                   <p>找不到符合「${escapeHtml(localState.query)}」的屏東公車路線</p>
                   <button class="btn-secondary" id="resetRouteFilterBtn">顯示全部路線</button>
                 </div>`
@@ -149,7 +149,7 @@ window.RouteView = (() => {
           </div>
         </div>
         <button class="fav-star-btn ${isFav ? 'is-fav' : ''}" data-fav-route="${route.id}" title="加入/移除我的最愛">
-          ${isFav ? '★' : '☆'}
+          ${window.Icons.svg(isFav ? 'star-filled' : 'star')}
         </button>
       </div>
     `;
@@ -165,7 +165,7 @@ window.RouteView = (() => {
           const filtered = getFilteredRoutes();
           listEl.innerHTML =
             filtered.length === 0
-              ? `<div class="empty-state"><div class="empty-emoji">🚏</div><p>找不到符合條件的路線</p></div>`
+              ? `<div class="empty-state"><div class="empty-emoji">${window.Icons.svg('signpost')}</div><p>找不到符合條件的路線</p></div>`
               : filtered.map((r) => renderRouteCardHtml(r)).join('');
           bindCardClicks(container);
         }
@@ -253,10 +253,10 @@ window.RouteView = (() => {
           <div class="detail-top-bar">
             <button class="btn-back" id="backToRouteListBtn">${backBtnText}</button>
             <div class="detail-actions">
-              <button class="btn-back" id="openTimetableBtn">📅 當日時刻表</button>
-              <a class="btn-back ebus-ext-link" href="https://ebus.pthg.gov.tw/" target="_blank" rel="noopener">🌐 官方動態</a>
+              <button class="btn-back" id="openTimetableBtn">${window.Icons.svg('calendar')} 當日時刻表</button>
+              <a class="btn-back ebus-ext-link" href="https://ebus.pthg.gov.tw/" target="_blank" rel="noopener">${window.Icons.svg('globe')} 官方動態</a>
               <button class="fav-pill-btn ${isFav ? 'is-fav' : ''}" id="toggleDetailRouteFavBtn">
-                ${isFav ? '★ 已收藏' : '☆ 收藏'}
+                ${isFav ? `${window.Icons.svg('star-filled')} 已收藏` : `${window.Icons.svg('star')} 收藏`}
               </button>
             </div>
           </div>
@@ -293,10 +293,10 @@ window.RouteView = (() => {
             <span class="visual-label">即時動態視角：</span>
             <div class="segmented-control compact" id="visualModeGroup">
               <button class="seg-btn ${localState.visualMode === 'timeline' ? 'active' : ''}" data-mode="timeline">
-                🕒 站牌時間軸動畫
+                ${window.Icons.svg('clock')} 站牌時間軸動畫
               </button>
               <button class="seg-btn ${localState.visualMode === 'map' ? 'active' : ''}" data-mode="map">
-                🗺️ 真實地圖小公車
+                ${window.Icons.svg('map')} 真實地圖小公車
               </button>
             </div>
           </div>
@@ -329,7 +329,7 @@ window.RouteView = (() => {
       return `<div class="strip-empty">目前此方向暫無行駛中車輛，請留意發車班距。</div>`;
     }
     return `
-      <div class="strip-title">🚌 本方向線上公車（點擊車輛可回報車內擁擠度）：</div>
+      <div class="strip-title">${window.Icons.svg('bus')} 本方向線上公車（點擊車輛可回報車內擁擠度）：</div>
       <div class="bus-chips-scroll">
         ${dirBuses
           .map((bus) => {
@@ -372,7 +372,7 @@ window.RouteView = (() => {
             style="top: ${pctFromTop}px;"
             title="點擊回報 ${bus.plate} 擁擠度"
           >
-            <div class="moving-bus-icon">🚌</div>
+            <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
             <div class="moving-bus-bubble">
               <span class="mb-plate">${bus.plate}</span>
               <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
@@ -419,7 +419,7 @@ window.RouteView = (() => {
                     }
                     ${
                       eta?.betterNextBus
-                        ? `<span class="smart-tip-inline">💡 下一班 ${eta.betterNextBus.minutes} 分後 ${eta.betterNextBus.crowding.icon} ${eta.betterNextBus.crowding.shortLabel}</span>`
+                        ? `<span class="smart-tip-inline">${window.Icons.svg('lightbulb')} 下一班 ${eta.betterNextBus.minutes} 分後 ${eta.betterNextBus.crowding.icon} ${eta.betterNextBus.crowding.shortLabel}</span>`
                         : ''
                     }
                   </div>
@@ -430,10 +430,10 @@ window.RouteView = (() => {
                     !isLast
                       ? `<div class="tl-mini-btns">
                           <button class="mini-icon-btn ${isFavStop ? 'active' : ''}" data-fav-stop="${sid}" title="收藏此站牌">
-                            ${isFavStop ? '★' : '☆'}
+                            ${window.Icons.svg(isFavStop ? 'star-filled' : 'star')}
                           </button>
                           <button class="mini-icon-btn ${hasAlert ? 'active-bell' : ''}" data-alert-stop="${sid}" title="到站前3分鐘提醒我">
-                            ${hasAlert ? '🔔' : '🔕'}
+                            ${window.Icons.svg('bell')}
                           </button>
                         </div>`
                       : ''
@@ -449,10 +449,10 @@ window.RouteView = (() => {
     return `
       <div class="timeline-card">
         <div class="timeline-legend">
-          <span>🟢 有空位</span>
-          <span>🟡 快滿座</span>
-          <span>🔴 無座擁擠</span>
-          <button class="btn-outline-xs" id="btnScrollToBus" title="捲動至最近行駛中車輛">🎯 定位公車位置</button>
+          <span>${window.Icons.dot('comfortable')} 有空位</span>
+          <span>${window.Icons.dot('moderate')} 快滿座</span>
+          <span>${window.Icons.dot('crowded')} 無座擁擠</span>
+          <button class="btn-outline-xs" id="btnScrollToBus" title="捲動至最近行駛中車輛">${window.Icons.svg('target')} 定位公車位置</button>
         </div>
         <div class="timeline-canvas" id="timelineCanvas" style="height: ${totalHeight}px;">
           <div class="tl-rail-line" style="background: ${route.color}33;"></div>
@@ -482,7 +482,7 @@ window.RouteView = (() => {
         </div>
         <div id="busMapViewport" class="bus-map-viewport"></div>
         <div class="map-footer-note">
-          💡 點擊地圖上的小公車可檢視車牌、擁擠度來源並進行回報。若處於無網環境將自動切換為內建屏東座標向量地圖。
+          ${window.Icons.svg('lightbulb')} 點擊地圖上的小公車可檢視車牌、擁擠度來源並進行回報。若處於無網環境將自動切換為內建屏東座標向量地圖。
         </div>
       </div>
     `;
@@ -976,7 +976,7 @@ window.RouteView = (() => {
     });
 
     viewport.querySelectorAll('[data-svg-stop-info]').forEach((el) => {
-      el.addEventListener('click', () => window.AppStore.showToast(`🚏 ${el.dataset.svgStopInfo}`, 2600));
+      el.addEventListener('click', () => window.AppStore.showToast(`${el.dataset.svgStopInfo}`, 2600));
     });
   }
 
@@ -1008,7 +1008,7 @@ window.RouteView = (() => {
       favBtn.addEventListener('click', () => {
         const added = window.AppStore.toggleFavoriteRoute(route.id);
         favBtn.classList.toggle('is-fav', added);
-        favBtn.textContent = added ? '★ 已收藏' : '☆ 收藏';
+        favBtn.innerHTML = added ? `${window.Icons.svg('star-filled')} 已收藏` : `${window.Icons.svg('star')} 收藏`;
         window.AppStore.showToast(added ? `已收藏 ${route.number} 路` : `已取消收藏 ${route.number} 路`);
       });
     }
@@ -1083,7 +1083,7 @@ window.RouteView = (() => {
         const sid = btn.dataset.favStop;
         const added = window.AppStore.toggleFavoriteStopRoute(route.id, sid, localState.selectedDir);
         btn.classList.toggle('active', added);
-        btn.textContent = added ? '★' : '☆';
+        btn.innerHTML = window.Icons.svg(added ? 'star-filled' : 'star');
         window.AppStore.showToast(
           added ? `已收藏「${stops[sid].name} - ${route.number}路」` : `已取消收藏此站牌`
         );
@@ -1095,7 +1095,7 @@ window.RouteView = (() => {
         const sid = btn.dataset.alertStop;
         const active = window.AppStore.toggleAlert(route.id, sid, localState.selectedDir);
         btn.classList.toggle('active-bell', active);
-        btn.textContent = active ? '🔔' : '🔕';
+        btn.innerHTML = window.Icons.svg('bell');
         window.AppStore.showToast(
           active ? `已開啟「${stops[sid].name}」進站前 3 分鐘提醒` : `已取消到站提醒`
         );
@@ -1169,7 +1169,7 @@ window.RouteView = (() => {
               const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
               return `
                 <div class="timeline-moving-bus ${crowd.colorClass}" data-bus-id="${bus.id}" style="top: ${pctFromTop}px;">
-                  <div class="moving-bus-icon">🚌</div>
+                  <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
                   <div class="moving-bus-bubble">
                     <span class="mb-plate">${bus.plate}</span>
                     <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
@@ -1208,7 +1208,7 @@ window.RouteView = (() => {
             }
             ${
               eta.betterNextBus
-                ? `<span class="smart-tip-inline">💡 下一班 ${eta.betterNextBus.minutes} 分後 ${eta.betterNextBus.crowding.icon} ${eta.betterNextBus.crowding.shortLabel}</span>`
+                ? `<span class="smart-tip-inline">${window.Icons.svg('lightbulb')} 下一班 ${eta.betterNextBus.minutes} 分後 ${eta.betterNextBus.crowding.icon} ${eta.betterNextBus.crowding.shortLabel}</span>`
                 : ''
             }
           `;

@@ -463,13 +463,14 @@ window.BusSimulator = (() => {
   }
 
   function levelToCrowdMeta(level) {
+    const dot = (k) => (window.Icons ? window.Icons.dot(k) : '');
     if (level === 'crowded') {
-      return { level: 'crowded', label: '無座擁擠（已無座位，需站立於走道）', shortLabel: '無座擁擠', icon: '🔴', colorClass: 'crowd-crowded', occupancy: 42 };
+      return { level: 'crowded', label: '無座擁擠（已無座位，需站立於走道）', shortLabel: '無座擁擠', icon: dot('crowded'), colorClass: 'crowd-crowded', occupancy: 42 };
     }
     if (level === 'moderate') {
-      return { level: 'moderate', label: '快滿座（僅剩零星座位，即將客滿）', shortLabel: '快滿座', icon: '🟡', colorClass: 'crowd-moderate', occupancy: 26 };
+      return { level: 'moderate', label: '快滿座（僅剩零星座位，即將客滿）', shortLabel: '快滿座', icon: dot('moderate'), colorClass: 'crowd-moderate', occupancy: 26 };
     }
-    return { level: 'comfortable', label: '有空位（尚有不少座位，可輕鬆入座）', shortLabel: '有空位', icon: '🟢', colorClass: 'crowd-comfortable', occupancy: 12 };
+    return { level: 'comfortable', label: '有空位（尚有不少座位，可輕鬆入座）', shortLabel: '有空位', icon: dot('comfortable'), colorClass: 'crowd-comfortable', occupancy: 12 };
   }
 
   /**
@@ -523,12 +524,13 @@ window.BusSimulator = (() => {
   }
 
   function getCrowdingInfo(occupancy) {
+    const dot = (k) => (window.Icons ? window.Icons.dot(k) : '');
     if (occupancy <= 18) {
       return {
         level: 'comfortable',
         label: '有空位',
         shortLabel: '有空位',
-        icon: '🟢',
+        icon: dot('comfortable'),
         colorClass: 'crowd-comfortable',
         approxRange: '尚有不少座位，可輕鬆入座'
       };
@@ -538,7 +540,7 @@ window.BusSimulator = (() => {
         level: 'moderate',
         label: '快滿座',
         shortLabel: '快滿座',
-        icon: '🟡',
+        icon: dot('moderate'),
         colorClass: 'crowd-moderate',
         approxRange: '僅剩零星座位，即將客滿'
       };
@@ -547,16 +549,17 @@ window.BusSimulator = (() => {
       level: 'crowded',
       label: '無座擁擠',
       shortLabel: '無座擁擠',
-      icon: '🔴',
+      icon: dot('crowded'),
       colorClass: 'crowd-crowded',
       approxRange: '已無座位，需站立於走道'
     };
   }
 
   function getSourceBadge(source, reportCount) {
-    if (source === 'esp32') return '📡 ESP32 無線感測';
-    if (source === 'crowd') return `🙋 乘客回報 (${reportCount || 1} 筆)`;
-    return '📊 依時段與路線推估';
+    const ic = (name) => (window.Icons ? `${window.Icons.svg(name)} ` : '');
+    if (source === 'esp32') return `${ic('radio')}ESP32 無線感測`;
+    if (source === 'crowd') return `${ic('hand')}乘客回報 (${reportCount || 1} 筆)`;
+    return `${ic('bar-chart')}依時段與路線推估`;
   }
 
   /**

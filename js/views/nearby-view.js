@@ -214,16 +214,16 @@ window.NearbyView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>📍 附近站牌與即時來車</h2>
+            <h2>${window.Icons.svg('map-pin')} 附近站牌與即時來車</h2>
             <span class="pill-badge pill-teal">MVP 第二階段</span>
           </div>
 
           <div class="gps-status-box">
             <div>
-              <div class="gps-current-name">📌 目前位置：<strong>${localState.locationLabel}</strong></div>
+              <div class="gps-current-name">${window.Icons.svg('map-pin')} 目前位置：<strong>${localState.locationLabel}</strong></div>
               <div class="gps-coords">${localState.gpsStatus}</div>
             </div>
-            <button class="btn-primary-sm" id="btnUseRealGps">🛰️ 取得真實 GPS</button>
+            <button class="btn-primary-sm" id="btnUseRealGps">${window.Icons.svg('crosshair')} 取得真實 GPS</button>
           </div>
 
           <div class="nearby-controls-row">
@@ -276,7 +276,7 @@ window.NearbyView = (() => {
     if (!localState.hasTriggeredSearch) {
       return `
         <div class="empty-state">
-          <div class="empty-emoji">📍</div>
+          <div class="empty-emoji">${window.Icons.svg('map-pin')}</div>
           <p>請點擊上方 <strong>「取得真實 GPS」</strong> 或選擇任一 <strong>「屏東地點測試」</strong> 膠囊，即可查詢周邊站牌與即時公車。</p>
         </div>
       `;
@@ -285,7 +285,7 @@ window.NearbyView = (() => {
     if (nearby.length === 0) {
       return `
         <div class="empty-state">
-          <div class="empty-emoji">🧭</div>
+          <div class="empty-emoji">${window.Icons.svg('compass')}</div>
           <p>方圓 ${localState.radiusMeters} 公尺內暫無屏東公車站牌。</p>
           <p class="hint-text">若您目前不在屏東縣，可點擊上方「快速切換屏東地點測試」或擴大搜尋半徑。</p>
         </div>
@@ -302,7 +302,7 @@ window.NearbyView = (() => {
           <div class="nearby-stop-card">
             <div class="nearby-stop-header">
               <div>
-                <h3>🚏 ${item.stop.name}</h3>
+                <h3>${window.Icons.svg('signpost')} ${item.stop.name}</h3>
                 <span class="nearby-dist">距離約 ${item.distance} 公尺（步行 ${walkMins} 分）｜${item.stop.area}</span>
               </div>
               <span class="count-badge">${item.passing.length} 班線</span>

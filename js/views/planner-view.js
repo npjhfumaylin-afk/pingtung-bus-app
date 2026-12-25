@@ -17,11 +17,11 @@ window.PlannerView = (() => {
   const MAX_SUGGEST_ITEMS = 25;
 
   const popularTrips = [
-    { label: '屏東車站 ➔ 屏科大', from: 'PT_STATION', to: 'NPUST_BIO' },
-    { label: '屏東公園 ➔ 屏科大', from: 'PT_PARK', to: 'NPUST_GATE' },
-    { label: '屏東車站 ➔ 墾丁小灣', from: 'PT_STATION', to: 'XIAOWAN' },
-    { label: '勝利星村 ➔ 萬丹', from: 'VICTORY_STAR', to: 'WANDAN' },
-    { label: '屏東總圖 ➔ 三地門', from: 'PT_LIBRARY', to: 'SANDIMEN_TOWN' }
+    { label: '屏東車站 → 屏科大', from: 'PT_STATION', to: 'NPUST_BIO' },
+    { label: '屏東公園 → 屏科大', from: 'PT_PARK', to: 'NPUST_GATE' },
+    { label: '屏東車站 → 墾丁小灣', from: 'PT_STATION', to: 'XIAOWAN' },
+    { label: '勝利星村 → 萬丹', from: 'VICTORY_STAR', to: 'WANDAN' },
+    { label: '屏東總圖 → 三地門', from: 'PT_LIBRARY', to: 'SANDIMEN_TOWN' }
   ];
 
   function getDeduplicatedStopsList() {
@@ -193,7 +193,7 @@ window.PlannerView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>🧭 起訖點路線與票價規劃</h2>
+            <h2>${window.Icons.svg('compass')} 起訖點路線與票價規劃</h2>
             <span class="pill-badge pill-purple">MVP 第四階段</span>
           </div>
 
@@ -253,7 +253,7 @@ window.PlannerView = (() => {
     if (!localState.originId || !localState.destId || !plan) {
       return `
         <div class="empty-state">
-          <div class="empty-emoji">🧭</div>
+          <div class="empty-emoji">${window.Icons.svg('compass')}</div>
           <p>請先輸入並選擇出發與到達地點，或點選上方熱門組合開始規劃。</p>
         </div>
       `;
@@ -262,7 +262,7 @@ window.PlannerView = (() => {
     if (localState.originId === localState.destId) {
       return `
         <div class="empty-state">
-          <div class="empty-emoji">📍</div>
+          <div class="empty-emoji">${window.Icons.svg('map-pin')}</div>
           <p>出發地與目的地相同，請選擇不同的地點進行規劃。</p>
         </div>
       `;
@@ -271,7 +271,7 @@ window.PlannerView = (() => {
     if (plan.direct.length === 0 && plan.transfers.length === 0) {
       return `
         <div class="empty-state">
-          <div class="empty-emoji">🚌</div>
+          <div class="empty-emoji">${window.Icons.svg('bus')}</div>
           <p>目前示範路網暫無此兩站之直達或一次轉乘路線，建議先以「屏東轉運站」為樞紐查詢。</p>
         </div>
       `;
@@ -285,7 +285,7 @@ window.PlannerView = (() => {
       html += `
         <div class="panel-card">
           <div class="panel-header">
-            <h3>⚡ 直達公車方案（免轉乘）</h3>
+            <h3>${window.Icons.svg('zap')} 直達公車方案（免轉乘）</h3>
             <span class="count-badge">${plan.direct.length} 條</span>
           </div>
           <div class="itinerary-list">
@@ -299,16 +299,16 @@ window.PlannerView = (() => {
                         <div class="route-num-badge small" style="background:${item.route.color}">${item.route.number}</div>
                         <div>
                           <strong>搭乘 ${item.route.number} 路（${item.route.directions[item.dir].label}）</strong>
-                          <div class="it-stops-summary">${item.fromStop.name} ➔ ${item.toStop.name}（共 ${item.stopCount} 站）</div>
+                          <div class="it-stops-summary">${item.fromStop.name} → ${item.toStop.name}（共 ${item.stopCount} 站）</div>
                         </div>
                       </div>
                       <div class="it-price-tag">${item.fare?.isEstimate ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
                     </div>
 
                     <div class="it-metrics">
-                      <span class="metric-chip">${item.serviceEnded ? `🕒 ${item.etaText || '末班駛離'}` : `⏳ 等車約 ${item.waitMins} 分`}</span>
-                      <span class="metric-chip">🚌 車程約 ${item.rideMins} 分</span>
-                      <span class="metric-chip strong">${item.serviceEnded ? `車程 ${item.rideMins} 分鐘` : `🕒 總計 ${item.totalMins} 分鐘抵達`}</span>
+                      <span class="metric-chip">${item.serviceEnded ? `${window.Icons.svg('clock')} ${item.etaText || '末班駛離'}` : `${window.Icons.svg('hourglass')} 等車約 ${item.waitMins} 分`}</span>
+                      <span class="metric-chip">${window.Icons.svg('bus')} 車程約 ${item.rideMins} 分</span>
+                      <span class="metric-chip strong">${item.serviceEnded ? `車程 ${item.rideMins} 分鐘` : `${window.Icons.svg('clock')} 總計 ${item.totalMins} 分鐘抵達`}</span>
                       <span class="crowd-pill ${item.crowding.colorClass}">${item.crowding.icon} ${item.crowding.label}</span>
                     </div>
                     <div class="it-fare-note">${item.fare.note}</div>
@@ -325,7 +325,7 @@ window.PlannerView = (() => {
       html += `
         <div class="panel-card">
           <div class="panel-header">
-            <h3>🔄 智慧轉乘方案（圖論一次轉乘）</h3>
+            <h3>${window.Icons.svg('refresh-cw')} 智慧轉乘方案（圖論一次轉乘）</h3>
             <span class="count-badge">${plan.transfers.length} 條</span>
           </div>
           <div class="itinerary-list">
@@ -337,9 +337,9 @@ window.PlannerView = (() => {
                     <div class="it-top">
                       <div class="transfer-chain">
                         <span class="route-num-badge xs" style="background:${tr.leg1.route.color}">${tr.leg1.route.number}</span>
-                        <span class="chain-arrow">➜</span>
+                        <span class="chain-arrow">→</span>
                         <span class="transfer-hub-pill">於 ${tr.transferStop.name} 轉乘</span>
-                        <span class="chain-arrow">➜</span>
+                        <span class="chain-arrow">→</span>
                         <span class="route-num-badge xs" style="background:${tr.leg2.route.color}">${tr.leg2.route.number}</span>
                       </div>
                       <div class="it-price-tag">${(tr.leg1?.fare?.isEstimate || tr.leg2?.fare?.isEstimate) ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
@@ -351,9 +351,9 @@ window.PlannerView = (() => {
                     </div>
 
                     <div class="it-metrics">
-                      <span class="metric-chip">${tr.serviceEnded ? `🕒 首班 ${tr.etaText || '末班駛離'}` : `⏳ 首班候車 ${tr.waitMins} 分`}</span>
-                      <span class="metric-chip">🔄 轉乘預留 ${tr.transferWait} 分</span>
-                      <span class="metric-chip strong">${tr.serviceEnded ? `預估車程 ${tr.totalMins} 分鐘` : `🕒 總計約 ${tr.totalMins} 分鐘抵達`}</span>
+                      <span class="metric-chip">${tr.serviceEnded ? `${window.Icons.svg('clock')} 首班 ${tr.etaText || '末班駛離'}` : `${window.Icons.svg('hourglass')} 首班候車 ${tr.waitMins} 分`}</span>
+                      <span class="metric-chip">${window.Icons.svg('refresh-cw')} 轉乘預留 ${tr.transferWait} 分</span>
+                      <span class="metric-chip strong">${tr.serviceEnded ? `預估車程 ${tr.totalMins} 分鐘` : `${window.Icons.svg('clock')} 總計約 ${tr.totalMins} 分鐘抵達`}</span>
                     </div>
                   </div>
                 `;

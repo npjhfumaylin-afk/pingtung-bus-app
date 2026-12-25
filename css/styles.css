@@ -2968,3 +2968,85 @@ body {
     transform: rotate(360deg);
   }
 }
+
+
+/* =========================================================
+   統一單色線性 SVG 圖示與狀態圓點（取代彩色系統 Emoji）
+   ========================================================= */
+
+.ui-icon {
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.empty-emoji .ui-icon {
+  width: 2.1rem;
+  height: 2.1rem;
+  color: var(--text-muted);
+}
+
+.vote-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vote-emoji .status-dot {
+  width: 14px;
+  height: 14px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 0.58em;
+  height: 0.58em;
+  border-radius: 50%;
+  vertical-align: 0.04em;
+  flex-shrink: 0;
+}
+
+.status-dot.is-green {
+  background: #5C9172;
+}
+
+.status-dot.is-amber {
+  background: #D48A2D;
+}
+
+.status-dot.is-red {
+  background: #C06344;
+}
+
+[data-theme="dark"] .status-dot.is-green {
+  background: #77B892;
+}
+
+[data-theme="dark"] .status-dot.is-amber {
+  background: #E2A24F;
+}
+
+[data-theme="dark"] .status-dot.is-red {
+  background: #E07D5C;
+}
+
+.fav-star-btn.is-fav,
+.fav-pill-btn.is-fav {
+  color: #D48A2D;
+}
+
+[data-theme="dark"] .fav-star-btn.is-fav,
+[data-theme="dark"] .fav-pill-btn.is-fav {
+  color: #E48A69;
+}
+
+/* 夜間模式依橫幅所屬 mode 套用不同壓暗亮度，避免銀河與火光過暗 */
+[data-theme="dark"] .home-banner[data-banner-mode="day"] .home-banner-img {
+  filter: brightness(0.76) saturate(0.88);
+}
+
+[data-theme="dark"] .home-banner[data-banner-mode="night"] .home-banner-img {
+  filter: brightness(0.92) saturate(0.96);
+}

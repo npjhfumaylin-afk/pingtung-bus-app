@@ -126,7 +126,7 @@ window.AppStore = (() => {
       if (eta && eta.minutes <= 3 && !state.notifiedAlerts.has(key)) {
         state.notifiedAlerts.add(key);
         const stopName = stops[a.stopId]?.name || a.stopId;
-        showToast(`🔔 到站提醒：${route.number} 路即將抵達「${stopName}」（約 ${eta.minutes} 分）！`, 5000);
+        showToast(`到站提醒：${route.number} 路即將抵達「${stopName}」（約 ${eta.minutes} 分）！`, 5000);
       } else if (eta && eta.minutes > 5) {
         state.notifiedAlerts.delete(key);
       }
@@ -248,17 +248,17 @@ window.AppStore = (() => {
 
       <div class="crowd-action-grid compact">
         <button class="crowd-vote-btn vote-comfortable" data-modal-vote="comfortable">
-          <span class="vote-emoji">🟢</span>
+          <span class="vote-emoji">${window.Icons.dot('comfortable')}</span>
           <strong>有空位</strong>
           <small>尚有不少座位</small>
         </button>
         <button class="crowd-vote-btn vote-moderate" data-modal-vote="moderate">
-          <span class="vote-emoji">🟡</span>
+          <span class="vote-emoji">${window.Icons.dot('moderate')}</span>
           <strong>快滿座</strong>
           <small>僅剩零星座位</small>
         </button>
         <button class="crowd-vote-btn vote-crowded" data-modal-vote="crowded">
-          <span class="vote-emoji">🔴</span>
+          <span class="vote-emoji">${window.Icons.dot('crowded')}</span>
           <strong>無座擁擠</strong>
           <small>已無座需站立</small>
         </button>
@@ -306,7 +306,7 @@ window.AppStore = (() => {
     const modal = document.getElementById('timetableModal');
     const titleEl = document.getElementById('timetableModalTitle');
     const bodyEl = document.getElementById('timetableModalBody');
-    if (titleEl) titleEl.textContent = `📅 ${route.number} 路 當日發車時刻表`;
+    if (titleEl) titleEl.innerHTML = `${window.Icons.svg('calendar')} ${route.number} 路 當日發車時刻表`;
 
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -344,7 +344,7 @@ window.AppStore = (() => {
         ${renderDirGrid('outbound')}
         ${renderDirGrid('inbound')}
         <div style="margin-top:10px;text-align:right;">
-          <a href="https://ebus.pthg.gov.tw/" target="_blank" rel="noopener" class="btn-outline-xs ebus-ext-link">🌐 前往屏東縣官方即時動態網查核</a>
+          <a href="https://ebus.pthg.gov.tw/" target="_blank" rel="noopener" class="btn-outline-xs ebus-ext-link">${window.Icons.svg('globe')} 前往屏東縣官方即時動態網查核</a>
         </div>
       `;
     }
@@ -422,7 +422,7 @@ window.AppStore = (() => {
     const fontBtn = document.getElementById('toggleFontBtn');
     const themeBtn = document.getElementById('toggleThemeBtn');
     if (fontBtn) fontBtn.textContent = state.largeFont ? 'A-' : 'A+';
-    if (themeBtn) themeBtn.textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    if (themeBtn) themeBtn.innerHTML = state.theme === 'dark' ? window.Icons.svg('sun') : window.Icons.svg('moon');
   }
 
   // --- Toast 提示 ---

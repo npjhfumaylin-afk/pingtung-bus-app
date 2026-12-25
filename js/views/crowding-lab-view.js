@@ -88,7 +88,7 @@ window.CrowdingLabView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>👥 擁擠回報與人潮推估</h2>
+            <h2>${window.Icons.svg('users')} 擁擠回報與人潮推估</h2>
           </div>
           <p class="card-subtitle">
             整合時段與路線特性推估，以及乘客即時回報，協助掌握搭車舒適度。
@@ -98,7 +98,7 @@ window.CrowdingLabView = (() => {
               ? `
           <div class="segmented-control" id="crowdingSubTab">
             <button class="seg-btn ${localState.subTab === 'crowd' ? 'active' : ''}" data-subtab="crowd">
-              🙋 乘客即時回報
+              ${window.Icons.svg('hand')} 乘客即時回報
             </button>
             <button class="seg-btn ${localState.subTab === 'esp32' ? 'active' : ''}" data-subtab="esp32">
               📡 ESP32 訊號偵測實驗室
@@ -129,7 +129,7 @@ window.CrowdingLabView = (() => {
         <!-- 快速回報卡 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>✍️ 我正在搭車 — 立即回報擁擠度</h3>
+            <h3>${window.Icons.svg('edit')} 我正在搭車 — 立即回報擁擠度</h3>
           </div>
           <div class="form-row">
             <label for="reportBusSelect">選擇您搭乘的班次：</label>
@@ -154,17 +154,17 @@ window.CrowdingLabView = (() => {
 
           <div class="crowd-action-grid">
             <button class="crowd-vote-btn vote-comfortable" data-vote="comfortable">
-              <span class="vote-emoji">🟢</span>
+              <span class="vote-emoji">${window.Icons.dot('comfortable')}</span>
               <strong>有空位</strong>
               <small>尚有不少座位，可輕鬆入座</small>
             </button>
             <button class="crowd-vote-btn vote-moderate" data-vote="moderate">
-              <span class="vote-emoji">🟡</span>
+              <span class="vote-emoji">${window.Icons.dot('moderate')}</span>
               <strong>快滿座</strong>
               <small>僅剩零星座位，即將客滿</small>
             </button>
             <button class="crowd-vote-btn vote-crowded" data-vote="crowded">
-              <span class="vote-emoji">🔴</span>
+              <span class="vote-emoji">${window.Icons.dot('crowded')}</span>
               <strong>無座擁擠</strong>
               <small>已無座位，需站立於走道</small>
             </button>
@@ -174,7 +174,7 @@ window.CrowdingLabView = (() => {
         <!-- 全路網各車即時擁擠總覽 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>🚍 全線車輛即時擁擠度一覽</h3>
+            <h3>${window.Icons.svg('bus')} 全線車輛即時擁擠度一覽</h3>
             <span class="count-badge" id="crowdBusCountBadge">${filteredBuses.length} 台</span>
           </div>
           <div class="form-row" style="margin-bottom:10px;">
@@ -191,7 +191,7 @@ window.CrowdingLabView = (() => {
         <!-- 最新群眾回報動態流 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>💬 最新乘客回報紀錄</h3>
+            <h3>${window.Icons.svg('message')} 最新乘客回報紀錄</h3>
           </div>
           <div class="reports-feed" id="reportsFeedList">
             ${
@@ -205,7 +205,7 @@ window.CrowdingLabView = (() => {
                           : rep.level === 'moderate'
                           ? 'crowd-moderate'
                           : 'crowd-crowded';
-                      const icon = rep.level === 'comfortable' ? '🟢' : rep.level === 'moderate' ? '🟡' : '🔴';
+                      const icon = window.Icons.dot(rep.level);
                       return `
                         <div class="report-feed-item">
                           <div class="rf-left">
@@ -408,7 +408,7 @@ window.CrowdingLabView = (() => {
           const ok = window.BusSimulator.submitCrowdReport(busId, level, localState.noteInput);
           if (ok) {
             localState.noteInput = '';
-            window.AppStore.showToast('感謝回報！已即時更新該班車的擁擠度標籤 🎉');
+            window.AppStore.showToast('感謝回報！已即時更新該班車的擁擠度標籤');
             render(container);
           }
         });

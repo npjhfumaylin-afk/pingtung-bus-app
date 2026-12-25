@@ -7,47 +7,57 @@ window.HomeView = (() => {
   const { routes, stops } = window.PINGTUNG_DATA;
   let searchBound = false;
 
-  const BANNER_STORAGE_KEY = 'ptbus_home_banner_idx_v1';
+  const BANNER_DAY_KEY = 'bannerIndexDay';
+  const BANNER_NIGHT_KEY = 'bannerIndexNight';
   const BANNERS = [
-    // 日間風景（0–4）
-    { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng' },
-    { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory' },
-    { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun' },
-    { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu' },
-    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi' },
-    // 夜間／特色風景（5–9）
-    { src: 'assets/banners/donggang-boat.jpg', label: '屏東・東港燒王船', cls: 'banner-donggang' },
-    { src: 'assets/banners/nmmba-tunnel.jpg', label: '屏東・海生館海底隧道', cls: 'banner-nmmba' },
-    { src: 'assets/banners/gaoshi-shrine.jpg', label: '屏東・高士神社', cls: 'banner-gaoshi' },
-    { src: 'assets/banners/victory-night.jpg', label: '屏東・勝利星村（夜景）', cls: 'banner-victory-night' },
-    { src: 'assets/banners/kenting-forest-cave.jpg', label: '屏東・墾丁國家公園森林遊樂區', cls: 'banner-kenting-cave' }
+    // 白天組（0–4）
+    { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng', mode: 'day' },
+    { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory', mode: 'day' },
+    { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun', mode: 'day' },
+    { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu', mode: 'day' },
+    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi', mode: 'day' },
+    // 夜間組（5–9）
+    { src: 'assets/banners/donggang-boat.jpg', label: '屏東・東港燒王船', cls: 'banner-donggang', mode: 'night' },
+    { src: 'assets/banners/nmmba-tunnel.jpg', label: '屏東・海生館海底隧道', cls: 'banner-nmmba', mode: 'night' },
+    { src: 'assets/banners/gaoshi-shrine.jpg', label: '屏東・高士神社', cls: 'banner-gaoshi', mode: 'night' },
+    { src: 'assets/banners/victory-night.jpg', label: '屏東・勝利星村（夜景）', cls: 'banner-victory-night', mode: 'night' },
+    { src: 'assets/banners/kenting-forest-cave.jpg', label: '屏東・墾丁國家公園森林遊樂區', cls: 'banner-kenting-cave', mode: 'night' }
   ];
 
-  function loadBannerIndex() {
+  function getCurrentThemeMode() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'night' : 'day';
+  }
+
+  function loadBannerIndexForMode(mode) {
+    const key = mode === 'night' ? BANNER_NIGHT_KEY : BANNER_DAY_KEY;
+    const fallback = mode === 'night' ? 5 : 0;
     try {
-      const raw = localStorage.getItem(BANNER_STORAGE_KEY);
+      const raw = localStorage.getItem(key);
       if (raw !== null && raw !== '') {
         const n = Number(raw);
         if (Number.isInteger(n)) {
           return ((n % BANNERS.length) + BANNERS.length) % BANNERS.length;
         }
       }
-      if (document.documentElement.getAttribute('data-theme') === 'dark') return 5;
     } catch {
       // ignore storage errors
     }
-    return 0;
+    return fallback;
   }
 
-  function saveBannerIndex(idx) {
+  function saveBannerIndexForMode(idx) {
+    const entry = BANNERS[idx];
+    if (!entry) return;
+    const key = entry.mode === 'night' ? BANNER_NIGHT_KEY : BANNER_DAY_KEY;
     try {
-      localStorage.setItem(BANNER_STORAGE_KEY, String(idx));
+      localStorage.setItem(key, String(idx));
     } catch {
       // ignore storage errors
     }
   }
 
-  let bannerIdx = loadBannerIndex();
+  let bannerIdx = loadBannerIndexForMode(getCurrentThemeMode());
+  let lastRenderedThemeMode = getCurrentThemeMode();
 
   const WEATHER_CACHE_KEY = 'ptbus_weather_cache_v1';
   const WEATHER_TTL_MS = 30 * 60 * 1000;
@@ -226,10 +236,15 @@ window.HomeView = (() => {
   }
 
   function render(container) {
+    const curMode = getCurrentThemeMode();
+    if (curMode !== lastRenderedThemeMode) {
+      bannerIdx = loadBannerIndexForMode(curMode);
+      lastRenderedThemeMode = curMode;
+    }
     const activeBanner = BANNERS[bannerIdx] || BANNERS[0];
     container.innerHTML = `
       <div class="section-stack home-stack">
-        <div class="landmark-banner ${activeBanner.cls} home-banner" id="homeBannerCarousel">
+        <div class="landmark-banner ${activeBanner.cls} home-banner" id="homeBannerCarousel" data-banner-mode="${activeBanner.mode}">
           <img
             id="homeBannerImg"
             class="home-banner-img"
@@ -353,12 +368,13 @@ window.HomeView = (() => {
       const nextIdx = (bannerIdx + delta + BANNERS.length) % BANNERS.length;
       if (nextIdx === bannerIdx) return;
       bannerIdx = nextIdx;
-      saveBannerIndex(bannerIdx);
+      saveBannerIndexForMode(bannerIdx);
       const next = BANNERS[bannerIdx];
 
       bannerImg.classList.add('is-fading');
       setTimeout(() => {
         bannerEl.className = `landmark-banner ${next.cls} home-banner`;
+        bannerEl.setAttribute('data-banner-mode', next.mode);
         bannerImg.style.display = 'block';
         bannerImg.src = next.src;
         bannerImg.alt = next.label;
@@ -541,9 +557,9 @@ window.HomeView = (() => {
   }
 
   function setBannerByTheme(theme) {
-    const nextIdx = theme === 'dark' ? 5 : 0;
-    bannerIdx = ((nextIdx % BANNERS.length) + BANNERS.length) % BANNERS.length;
-    saveBannerIndex(bannerIdx);
+    const targetMode = theme === 'dark' ? 'night' : 'day';
+    lastRenderedThemeMode = targetMode;
+    bannerIdx = loadBannerIndexForMode(targetMode);
     const bannerEl = document.getElementById('homeBannerCarousel');
     const bannerImg = document.getElementById('homeBannerImg');
     const bannerPill = document.getElementById('homeBannerPill');
@@ -552,6 +568,7 @@ window.HomeView = (() => {
     bannerImg.classList.add('is-fading');
     setTimeout(() => {
       bannerEl.className = `landmark-banner ${next.cls} home-banner`;
+      bannerEl.setAttribute('data-banner-mode', next.mode);
       bannerImg.style.display = 'block';
       bannerImg.src = next.src;
       bannerImg.alt = next.label;

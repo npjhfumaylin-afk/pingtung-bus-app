@@ -19,7 +19,7 @@ window.FavoritesView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>⭐ 我的最愛與通勤捷徑</h2>
+            <h2>${window.Icons.svg('star-filled')} 我的最愛與通勤捷徑</h2>
             <span class="pill-badge pill-info">本地儲存免登入</span>
           </div>
           <p class="card-subtitle">儲存常搭的屏東公車路線與候車站牌，開啟 App 立即掌握到站分鐘數與車內擁擠度。</p>
@@ -28,7 +28,7 @@ window.FavoritesView = (() => {
         <!-- 常用站牌＋路線捷徑 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>📍 常用候車站牌</h3>
+            <h3>${window.Icons.svg('map-pin')} 常用候車站牌</h3>
             <span class="count-badge">${favStopRoutes.length}</span>
           </div>
           <div id="favStopsContainer">
@@ -39,7 +39,7 @@ window.FavoritesView = (() => {
         <!-- 常用路線 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>🚌 常用公車路線</h3>
+            <h3>${window.Icons.svg('bus')} 常用公車路線</h3>
             <span class="count-badge">${favRoutes.length}</span>
           </div>
           <div id="favRoutesContainer">
@@ -50,7 +50,7 @@ window.FavoritesView = (() => {
         <!-- 到站前 3 分鐘提醒 -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>🔔 已設定的到站提醒</h3>
+            <h3>${window.Icons.svg('bell')} 已設定的到站提醒</h3>
             <span class="count-badge">${alerts.length}</span>
           </div>
           <div id="favAlertsContainer">
@@ -154,7 +154,7 @@ window.FavoritesView = (() => {
         return `
           <div class="fav-item-row" data-jump-route="${route.id}" data-jump-dir="${a.dir}">
             <div class="fav-item-left">
-              <span class="bell-pill">🔔</span>
+              <span class="bell-pill">${window.Icons.svg('bell')}</span>
               <div>
                 <div class="fav-title">${route.number} 路 － ${stop.name}</div>
                 <div class="fav-sub">目前預估：${eta?.statusText || '--'}（≤3分時通知）</div>

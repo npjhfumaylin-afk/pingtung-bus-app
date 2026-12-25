@@ -432,6 +432,8 @@ window.NearbyView = (() => {
         navigator.geolocation.getCurrentPosition(
           (pos) => {
             localState.gpsLoading = false;
+            localState.remoteStations = [];
+            localState.remoteKey = '';
             localState.lat = pos.coords.latitude;
             localState.lng = pos.coords.longitude;
             localState.isRealGps = true;
@@ -468,6 +470,8 @@ window.NearbyView = (() => {
         localState.lat = loc.lat;
         localState.lng = loc.lng;
         localState.isRealGps = false;
+        localState.remoteStations = [];
+        localState.remoteKey = '';
         localState.hasTriggeredSearch = true;
         localState.showAllStops = false;
         localState.locationLabel = loc.name;

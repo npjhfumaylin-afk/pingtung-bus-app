@@ -1260,7 +1260,7 @@ window.RouteView = (() => {
             el.className = `timeline-moving-bus ${crowd.colorClass}`;
             el.style.top = `${pctFromTop}px`;
             const crowdSpan = el.querySelector('.mb-crowd');
-            if (crowdSpan) crowdSpan.textContent = `${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
+            if (crowdSpan) crowdSpan.innerHTML = `${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
           });
         } else {
           busesLayer.innerHTML = dirBuses

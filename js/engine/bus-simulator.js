@@ -850,7 +850,20 @@ window.BusSimulator = (() => {
   function findNearbyStops(lat, lng, radiusMeters = 500) {
     const results = [];
     Object.values(stops).forEach((stop) => {
-      const dist = Math.round(haversineMeters(lat, lng, stop.lat, stop.lng));
+      if (!stop) return;
+      const slat = Number(stop.lat);
+      const slng = Number(stop.lng);
+      if (!Number.isFinite(slat) || !Number.isFinite(slng)) return;
+      // 排除 routes-index.json 尚未取得真實座標的占位點（22.6693, 120.4862），避免把外鄉鎮站牌如小灣誤算成在屏東車站旁
+      if (stop.isPlaceholderCoord) return;
+      if (
+        String(stop.id || '').startsWith('IDX_') &&
+        Math.abs(slat - 22.6693) < 0.0002 &&
+        Math.abs(slng - 120.4862) < 0.0002
+      ) {
+        return;
+      }
+      const dist = Math.round(haversineMeters(lat, lng, slat, slng));
       if (dist <= radiusMeters) {
         const passing = [];
         routes.forEach((route) => {
@@ -1392,7 +1405,7 @@ window.BusSimulator = (() => {
             route.directions[dirKey].stops = names.map((sName, idx) => {
               const sid = `IDX_${num}_${dirKey}_${idx}`;
               if (!stops[sid]) {
-                stops[sid] = { id: sid, name: sName, area: '屏東縣', lat: 22.6693, lng: 120.4862 };
+                stops[sid] = { id: sid, name: sName, area: '屏東縣', lat: 22.6693, lng: 120.4862, isPlaceholderCoord: true };
               }
               return sid;
             });

@@ -165,24 +165,24 @@ window.PlannerView = (() => {
         }
       });
       shown = popular;
-      footerHtml = `<div style="padding:9px 12px;background:#f8fafc;color:#475569;font-size:0.82rem;text-align:center;">請輸入站名或鄉鎮市關鍵字搜尋（共 ${list.length} 站）</div>`;
+      footerHtml = `<div class="planner-suggest-footer">請輸入站名或鄉鎮市關鍵字搜尋（共 ${list.length} 站）</div>`;
     } else {
       // 有輸入關鍵字時：搜尋完整陣列，單次最多渲染 MAX_SUGGEST_ITEMS 筆防止 DOM 卡頓
       const matched = list.filter(
         (s) => s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
       );
       if (matched.length === 0) {
-        return `<div style="padding:10px 12px;color:#64748b;font-size:0.88rem;">找不到符合「${escapeAttr(query)}」的站牌</div>`;
+        return `<div class="planner-suggest-empty">找不到符合「${escapeAttr(query)}」的站牌</div>`;
       }
       shown = matched.slice(0, MAX_SUGGEST_ITEMS);
       const moreHint = matched.length > MAX_SUGGEST_ITEMS ? `（顯示前 ${MAX_SUGGEST_ITEMS} 筆，請輸入更精確關鍵字）` : '';
-      footerHtml = `<div style="padding:7px 12px;background:#f8fafc;color:#64748b;font-size:0.8rem;text-align:center;">共符合 ${matched.length} 站${moreHint}</div>`;
+      footerHtml = `<div class="planner-suggest-footer">共符合 ${matched.length} 站${moreHint}</div>`;
     }
 
     const itemsHtml = shown
       .map(
         (s) =>
-          `<button type="button" class="planner-suggest-item" data-stop-id="${escapeAttr(s.id)}" data-stop-label="${escapeAttr(s.label)}" style="display:flex;width:100%;text-align:left;padding:9px 12px;border:0;border-bottom:1px solid #f1f5f9;background:#fff;cursor:pointer;font-size:0.9rem;color:#0f172a;align-items:center;gap:6px;"><span style="color:#0284c7;font-weight:600;white-space:nowrap;">[${escapeAttr(s.area)}]</span><span>${escapeAttr(s.name)}</span></button>`
+          `<button type="button" class="planner-suggest-item" data-stop-id="${escapeAttr(s.id)}" data-stop-label="${escapeAttr(s.label)}"><span class="planner-suggest-area">[${escapeAttr(s.area)}]</span><span>${escapeAttr(s.name)}</span></button>`
       )
       .join('');
     return itemsHtml + footerHtml;
@@ -281,7 +281,7 @@ window.PlannerView = (() => {
                   <input id="originSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入出發站名或鄉鎮市" value="${escapeAttr(originLabel)}" />
                   <button type="button" id="originClearBtn" class="clear-x-btn" aria-label="清除出發地點" title="清除" style="display:${originLabel ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
                 </div>
-                <div id="originSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
+                <div id="originSuggestList" class="planner-suggest-list" style="display:none;"></div>
               </div>
               <div class="form-row" style="position:relative;">
                 <label for="destSearchInput">到達地點（可輸入站名或鄉鎮市）</label>
@@ -289,7 +289,7 @@ window.PlannerView = (() => {
                   <input id="destSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入到達站名或鄉鎮市" value="${escapeAttr(destLabel)}" />
                   <button type="button" id="destClearBtn" class="clear-x-btn" aria-label="清除到達地點" title="清除" style="display:${destLabel ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
                 </div>
-                <div id="destSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
+                <div id="destSuggestList" class="planner-suggest-list" style="display:none;"></div>
               </div>
             </div>
             <button id="swapOriginDestBtn" class="swap-btn" title="起訖點互換">⇅</button>

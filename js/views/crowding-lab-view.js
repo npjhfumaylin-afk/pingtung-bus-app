@@ -156,7 +156,7 @@ window.CrowdingLabView = (() => {
                   const dirLabel = r?.directions[b.dir]?.label || b.dir;
                   const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
                   return `<option value="${b.id}" ${b.id === selectedBus.id ? 'selected' : ''}>
-                    ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.icon} ${c.shortLabel}
+                    ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}
                   </option>`;
                 })
                 .join('')}

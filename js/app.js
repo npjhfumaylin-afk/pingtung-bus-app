@@ -243,21 +243,24 @@ window.AppStore = (() => {
 
       <div class="form-row">
         <label for="modalReportNote">乘車補充說明（選填）：</label>
-        <input id="modalReportNote" class="text-input plain" type="text" placeholder="例如：站位還很多 / 擠不上請等下一班" />
+        <input id="modalReportNote" class="text-input plain" type="text" placeholder="例如：後面還有雙人座 / 走道已站滿" />
       </div>
 
       <div class="crowd-action-grid compact">
         <button class="crowd-vote-btn vote-comfortable" data-modal-vote="comfortable">
           <span class="vote-emoji">🟢</span>
-          <strong>有座位</strong>
+          <strong>有空位</strong>
+          <small>尚有不少座位</small>
         </button>
         <button class="crowd-vote-btn vote-moderate" data-modal-vote="moderate">
           <span class="vote-emoji">🟡</span>
-          <strong>微擠</strong>
+          <strong>快滿座</strong>
+          <small>僅剩零星座位</small>
         </button>
         <button class="crowd-vote-btn vote-crowded" data-modal-vote="crowded">
           <span class="vote-emoji">🔴</span>
-          <strong>客滿</strong>
+          <strong>無座擁擠</strong>
+          <small>已無座需站立</small>
         </button>
       </div>
     `;

@@ -152,18 +152,18 @@ window.CrowdingLabView = (() => {
           <div class="crowd-action-grid">
             <button class="crowd-vote-btn vote-comfortable" data-vote="comfortable">
               <span class="vote-emoji">🟢</span>
-              <strong>有座位 / 寬敞</strong>
-              <small>約 0–18 人</small>
+              <strong>有空位</strong>
+              <small>尚有不少座位，可輕鬆入座</small>
             </button>
             <button class="crowd-vote-btn vote-moderate" data-vote="moderate">
               <span class="vote-emoji">🟡</span>
-              <strong>微擠 / 有站位</strong>
-              <small>約 19–35 人</small>
+              <strong>快滿座</strong>
+              <small>僅剩零星座位，即將客滿</small>
             </button>
             <button class="crowd-vote-btn vote-crowded" data-vote="crowded">
               <span class="vote-emoji">🔴</span>
-              <strong>客滿 / 擠不上</strong>
-              <small>36 人以上</small>
+              <strong>無座擁擠</strong>
+              <small>已無座位，需站立於走道</small>
             </button>
           </div>
         </div>

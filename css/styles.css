@@ -2825,3 +2825,77 @@ body {
   background: rgba(21, 30, 28, 0.78);
   color: #F2EEE7;
 }
+
+
+/* =========================================================
+   首頁屏東天氣列（適配日間紙感與大武山夜色）
+   ========================================================= */
+
+.home-weather-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: #FFFDF9;
+  border: 1px solid #E8E0D4;
+  box-shadow: 0 2px 8px rgba(31, 78, 74, 0.05);
+  color: #1E2826;
+}
+
+.hw-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hw-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #D48A2D;
+  flex-shrink: 0;
+}
+
+.hw-text {
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hw-temps {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #7C7367;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-cards-grid {
+  margin-top: 12px;
+}
+
+[data-theme="dark"] .home-weather-card,
+[data-theme="dark"] .home-card {
+  background: #1B2522;
+  border-color: #2B3B36;
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .home-card-title {
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .home-card-sub,
+[data-theme="dark"] .hw-temps {
+  color: #A7B3AE;
+}
+
+[data-theme="dark"] .home-card-wide {
+  border-left-color: #5C9172;
+}

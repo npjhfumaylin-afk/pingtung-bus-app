@@ -464,12 +464,12 @@ window.BusSimulator = (() => {
 
   function levelToCrowdMeta(level) {
     if (level === 'crowded') {
-      return { level: 'crowded', label: '客滿(擠不上)', shortLabel: '客滿', icon: '🔴', colorClass: 'crowd-crowded', occupancy: 42 };
+      return { level: 'crowded', label: '無座擁擠（已無座位，需站立於走道）', shortLabel: '無座擁擠', icon: '🔴', colorClass: 'crowd-crowded', occupancy: 42 };
     }
     if (level === 'moderate') {
-      return { level: 'moderate', label: '微擠(有站位)', shortLabel: '微擠', icon: '🟡', colorClass: 'crowd-moderate', occupancy: 26 };
+      return { level: 'moderate', label: '快滿座（僅剩零星座位，即將客滿）', shortLabel: '快滿座', icon: '🟡', colorClass: 'crowd-moderate', occupancy: 26 };
     }
-    return { level: 'comfortable', label: '有座位', shortLabel: '寬敞', icon: '🟢', colorClass: 'crowd-comfortable', occupancy: 12 };
+    return { level: 'comfortable', label: '有空位（尚有不少座位，可輕鬆入座）', shortLabel: '有空位', icon: '🟢', colorClass: 'crowd-comfortable', occupancy: 12 };
   }
 
   /**
@@ -526,30 +526,30 @@ window.BusSimulator = (() => {
     if (occupancy <= 18) {
       return {
         level: 'comfortable',
-        label: '有座位',
-        shortLabel: '寬敞',
+        label: '有空位',
+        shortLabel: '有空位',
         icon: '🟢',
         colorClass: 'crowd-comfortable',
-        approxRange: `${occupancy} 人（有空位）`
+        approxRange: '尚有不少座位，可輕鬆入座'
       };
     }
     if (occupancy <= 35) {
       return {
         level: 'moderate',
-        label: '微擠(有站位)',
-        shortLabel: '微擠',
+        label: '快滿座',
+        shortLabel: '快滿座',
         icon: '🟡',
         colorClass: 'crowd-moderate',
-        approxRange: `${occupancy} 人（尚可站立）`
+        approxRange: '僅剩零星座位，即將客滿'
       };
     }
     return {
       level: 'crowded',
-      label: '客滿(擠不上)',
-      shortLabel: '客滿',
+      label: '無座擁擠',
+      shortLabel: '無座擁擠',
       icon: '🔴',
       colorClass: 'crowd-crowded',
-      approxRange: `${occupancy} 人（建議等下一班）`
+      approxRange: '已無座位，需站立於走道'
     };
   }
 

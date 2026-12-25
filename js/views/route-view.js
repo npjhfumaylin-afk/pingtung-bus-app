@@ -443,9 +443,9 @@ window.RouteView = (() => {
     return `
       <div class="timeline-card">
         <div class="timeline-legend">
-          <span>🟢 有座位 (≤18人)</span>
-          <span>🟡 微擠 (19-35人)</span>
-          <span>🔴 客滿 (≥36人)</span>
+          <span>🟢 有空位</span>
+          <span>🟡 快滿座</span>
+          <span>🔴 無座擁擠</span>
           <button class="btn-outline-xs" id="btnScrollToBus" title="捲動至最近行駛中車輛">🎯 定位公車位置</button>
         </div>
         <div class="timeline-canvas" id="timelineCanvas" style="height: ${totalHeight}px;">

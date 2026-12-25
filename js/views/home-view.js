@@ -49,6 +49,113 @@ window.HomeView = (() => {
 
   let bannerIdx = loadBannerIndex();
 
+  const WEATHER_CACHE_KEY = 'ptbus_weather_cache_v1';
+  const WEATHER_TTL_MS = 30 * 60 * 1000;
+  const OPEN_METEO_URL =
+    'https://api.open-meteo.com/v1/forecast?latitude=22.67&longitude=120.49&current=weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=1';
+
+  function mapWmoWeather(code) {
+    const c = Number(code);
+    if (c === 0) return { label: '晴朗', icon: 'sun' };
+    if (c === 1) return { label: '晴時多雲', icon: 'partly' };
+    if (c === 2) return { label: '多雲時晴', icon: 'partly' };
+    if (c === 3) return { label: '陰天', icon: 'cloud' };
+    if (c === 45 || c === 48) return { label: '有霧', icon: 'cloud' };
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return { label: '短暫陣雨', icon: 'rain' };
+    if (c >= 71 && c <= 77) return { label: '降雪', icon: 'cloud' };
+    if (c >= 95 && c <= 99) return { label: '雷陣雨', icon: 'storm' };
+    return { label: '多雲', icon: 'cloud' };
+  }
+
+  function weatherSvg(kind) {
+    if (kind === 'sun') {
+      return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>';
+    }
+    if (kind === 'partly') {
+      return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.5" r="3"/><path d="M9 3v1.2M3.5 8.5h1.2M5.2 4.7l.9.9M12.8 4.7l-.9.9"/><path d="M8.5 19h8.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 8.2 13a3 3 0 0 0 .3 6z"/></svg>';
+    }
+    if (kind === 'rain') {
+      return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15h10a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 8.1 7.2 3.6 3.6 0 0 0 7 15z"/><path d="M9.5 18l-1 2.5M14.5 18l-1 2.5"/></svg>';
+    }
+    if (kind === 'storm') {
+      return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5h10a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 8.1 6.7 3.6 3.6 0 0 0 7 14.5z"/><path d="M12.5 14.5L10.5 18h2.5l-1 3"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .4-7.98A5.2 5.2 0 0 0 7.4 9.2 4 4 0 0 0 7 18z"/></svg>';
+  }
+
+  function loadWeatherCache() {
+    try {
+      const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.ts !== 'number') return null;
+      if (Date.now() - parsed.ts > WEATHER_TTL_MS) return null;
+      return parsed.data || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveWeatherCache(data) {
+    try {
+      localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderWeatherInner(data, failed = false) {
+    if (failed || !data) {
+      return `
+        <div class="hw-left">
+          <span class="hw-icon" aria-hidden="true">${weatherSvg('cloud')}</span>
+          <span class="hw-text">屏東市・${failed ? '暫無法取得天氣' : '載入天氣中…'}</span>
+        </div>
+      `;
+    }
+    const meta = mapWmoWeather(data.code);
+    const hasTemps = Number.isFinite(data.max) && Number.isFinite(data.min);
+    return `
+      <div class="hw-left">
+        <span class="hw-icon" aria-hidden="true">${weatherSvg(meta.icon)}</span>
+        <span class="hw-text">屏東市・${meta.label}</span>
+      </div>
+      ${
+        hasTemps
+          ? `<div class="hw-temps">最高 ${Math.round(data.max)}° ／ 最低 ${Math.round(data.min)}°C</div>`
+          : ''
+      }
+    `;
+  }
+
+  async function ensureWeatherLoaded(container) {
+    const el = container.querySelector('#homeWeatherCard');
+    if (!el) return;
+    const cached = loadWeatherCache();
+    if (cached) {
+      el.innerHTML = renderWeatherInner(cached, false);
+      return;
+    }
+    try {
+      const res = await fetch(OPEN_METEO_URL, { method: 'GET' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const code = json?.current?.weather_code;
+      const max = json?.daily?.temperature_2m_max?.[0];
+      const min = json?.daily?.temperature_2m_min?.[0];
+      if (!Number.isFinite(Number(max)) || !Number.isFinite(Number(min))) {
+        throw new Error('缺少溫度欄位');
+      }
+      const data = { code: Number(code), max: Number(max), min: Number(min) };
+      saveWeatherCache(data);
+      const liveEl = document.getElementById('homeWeatherCard');
+      if (liveEl) liveEl.innerHTML = renderWeatherInner(data, false);
+    } catch {
+      const liveEl = document.getElementById('homeWeatherCard');
+      if (liveEl) liveEl.innerHTML = renderWeatherInner(null, true);
+    }
+  }
+
   function escapeHtml(str) {
     return String(str || '').replace(/[&<>"']/g, (m) => ({
       '&': '&amp;',
@@ -101,6 +208,10 @@ window.HomeView = (() => {
           <div class="sim-controls-right">
             <button id="homeRefreshBtn" class="sim-btn home-refresh-btn" title="立即重新抓取即時動態" aria-label="重新整理">↻</button>
           </div>
+        </div>
+
+        <div class="home-weather-card" id="homeWeatherCard" aria-live="polite">
+          ${renderWeatherInner(loadWeatherCache(), false)}
         </div>
 
         <div class="home-cards-grid">
@@ -171,6 +282,7 @@ window.HomeView = (() => {
 
     bindEvents(container);
     bindHeaderSearch();
+    ensureWeatherLoaded(container);
   }
 
   function bindEvents(container) {

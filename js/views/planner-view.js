@@ -7,10 +7,14 @@ window.PlannerView = (() => {
   const { stops } = window.PINGTUNG_DATA;
 
   const localState = {
-    originId: 'PT_STATION',
-    destId: 'NPUST_BIO',
+    originId: '',
+    destId: '',
     fareMode: 'full' // 'full' 全票 | 'half' 半票/敬老愛心
   };
+
+  let cachedStopsList = null;
+  let cachedStopsCount = -1;
+  const MAX_SUGGEST_ITEMS = 25;
 
   const popularTrips = [
     { label: '屏東車站 ➔ 屏科大', from: 'PT_STATION', to: 'NPUST_BIO' },
@@ -21,6 +25,9 @@ window.PlannerView = (() => {
   ];
 
   function getDeduplicatedStopsList() {
+    const rawCount = Object.keys(stops).length;
+    if (cachedStopsList && cachedStopsCount === rawCount) return cachedStopsList;
+
     const normFn = window.RoutePlanner.normalizeStopName || ((s) => String(s || '').trim());
     const inferArea = window.RoutePlanner.inferTownship || ((s) => s?.area || '屏東縣');
     const byNorm = new Map();
@@ -39,11 +46,13 @@ window.PlannerView = (() => {
         existing.label = `[${area}] ${existing.name}`;
       }
     });
-    return Array.from(byNorm.values()).sort((a, b) => {
+    cachedStopsList = Array.from(byNorm.values()).sort((a, b) => {
       const areaCmp = String(a.area).localeCompare(String(b.area), 'zh-TW');
       if (areaCmp !== 0) return areaCmp;
       return String(a.name).localeCompare(String(b.name), 'zh-TW');
     });
+    cachedStopsCount = rawCount;
+    return cachedStopsList;
   }
 
   function getStopDisplayLabel(stopId) {
@@ -84,28 +93,30 @@ window.PlannerView = (() => {
     let footerHtml = '';
 
     if (!q) {
-      // 沒打字時：優先顯示熱門大站與樞紐站點，底部明確提示全縣總站數
+      // 沒打字時：只顯示少量熱門大站＋搜尋提示，不一次塞進全縣站牌
       const popular = [];
       const seen = new Set();
       POPULAR_STOP_NAMES.forEach((pName) => {
+        if (popular.length >= 8) return;
         const hit = list.find((s) => s.name === pName || s.name.includes(pName));
         if (hit && !seen.has(hit.id)) {
           seen.add(hit.id);
           popular.push(hit);
         }
       });
-      shown = popular.length > 0 ? popular : list.slice(0, 20);
-      footerHtml = `<div style="padding:9px 12px;background:#f8fafc;color:#475569;font-size:0.82rem;text-align:center;">共 ${list.length} 站，請輸入站名或鄉鎮市關鍵字快速搜尋</div>`;
+      shown = popular;
+      footerHtml = `<div style="padding:9px 12px;background:#f8fafc;color:#475569;font-size:0.82rem;text-align:center;">請輸入站名或鄉鎮市關鍵字搜尋（共 ${list.length} 站）</div>`;
     } else {
-      // 有輸入關鍵字時：搜尋完整去重複站點陣列（不漏站）
+      // 有輸入關鍵字時：搜尋完整陣列，單次最多渲染 MAX_SUGGEST_ITEMS 筆防止 DOM 卡頓
       const matched = list.filter(
         (s) => s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
       );
       if (matched.length === 0) {
         return `<div style="padding:10px 12px;color:#64748b;font-size:0.88rem;">找不到符合「${escapeAttr(query)}」的站牌</div>`;
       }
-      shown = matched;
-      footerHtml = `<div style="padding:7px 12px;background:#f8fafc;color:#64748b;font-size:0.8rem;text-align:center;">共篩選出 ${matched.length} 站</div>`;
+      shown = matched.slice(0, MAX_SUGGEST_ITEMS);
+      const moreHint = matched.length > MAX_SUGGEST_ITEMS ? `（顯示前 ${MAX_SUGGEST_ITEMS} 筆，請輸入更精確關鍵字）` : '';
+      footerHtml = `<div style="padding:7px 12px;background:#f8fafc;color:#64748b;font-size:0.8rem;text-align:center;">共符合 ${matched.length} 站${moreHint}</div>`;
     }
 
     const itemsHtml = shown
@@ -144,9 +155,10 @@ window.PlannerView = (() => {
   }
 
   function render(container) {
-    const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
-    const originLabel = getStopDisplayLabel(localState.originId);
-    const destLabel = getStopDisplayLabel(localState.destId);
+    const ready = Boolean(localState.originId && localState.destId);
+    const plan = ready ? window.RoutePlanner.planTrip(localState.originId, localState.destId) : null;
+    const originLabel = localState.originId ? getStopDisplayLabel(localState.originId) : '';
+    const destLabel = localState.destId ? getStopDisplayLabel(localState.destId) : '';
 
     container.innerHTML = `
       <div class="section-stack">
@@ -164,12 +176,12 @@ window.PlannerView = (() => {
             <div class="planner-inputs">
               <div class="form-row" style="position:relative;">
                 <label for="originSearchInput">出發地點（可輸入站名或鄉鎮市）</label>
-                <input id="originSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入關鍵字，如：轉運、屏東市" value="${escapeAttr(originLabel)}" />
+                <input id="originSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入出發站名或鄉鎮市" value="${escapeAttr(originLabel)}" />
                 <div id="originSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
               </div>
               <div class="form-row" style="position:relative;">
                 <label for="destSearchInput">到達地點（可輸入站名或鄉鎮市）</label>
-                <input id="destSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入關鍵字，如：東寧、內埔、屏科大" value="${escapeAttr(destLabel)}" />
+                <input id="destSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入到達站名或鄉鎮市" value="${escapeAttr(destLabel)}" />
                 <div id="destSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
               </div>
             </div>
@@ -206,10 +218,21 @@ window.PlannerView = (() => {
     `;
 
     bindEvents(container);
-    fetchOfficialFaresForPlan(container, plan);
+    if (ready && plan) {
+      fetchOfficialFaresForPlan(container, plan);
+    }
   }
 
   function renderResultsHtml(plan) {
+    if (!localState.originId || !localState.destId || !plan) {
+      return `
+        <div class="empty-state">
+          <div class="empty-emoji">🧭</div>
+          <p>請先輸入並選擇出發與到達地點，或點選上方熱門組合開始規劃。</p>
+        </div>
+      `;
+    }
+
     if (localState.originId === localState.destId) {
       return `
         <div class="empty-state">
@@ -324,7 +347,8 @@ window.PlannerView = (() => {
     const destInput = container.querySelector('#destSearchInput');
     const destList = container.querySelector('#destSuggestList');
 
-    const setupCombo = (inputEl, listEl, otherListEl, onSelectId) => {
+    const setupCombo = (inputEl, listEl, otherListEl, onSelectId, onClearId) => {
+      let debounceTimer = null;
       const showSuggestions = (query) => {
         const allStops = getDeduplicatedStopsList();
         listEl.innerHTML = renderSuggestItemsHtml(allStops, query);
@@ -333,25 +357,33 @@ window.PlannerView = (() => {
       };
 
       inputEl.addEventListener('focus', () => {
-        inputEl.select();
+        if (inputEl.value) inputEl.select();
         showSuggestions('');
       });
 
       inputEl.addEventListener('input', () => {
-        showSuggestions(inputEl.value);
+        if (onClearId) onClearId();
+        clearTimeout(debounceTimer);
+        const val = inputEl.value;
+        debounceTimer = setTimeout(() => {
+          showSuggestions(val);
+        }, 140);
       });
 
       listEl.addEventListener('mousedown', (e) => {
         const item = e.target.closest('.planner-suggest-item');
         if (!item) return;
         e.preventDefault();
+        clearTimeout(debounceTimer);
         const id = item.dataset.stopId;
         const label = item.dataset.stopLabel;
         inputEl.value = label;
         listEl.style.display = 'none';
         inputEl.blur();
         onSelectId(id);
-        updateLive(container);
+        if (localState.originId && localState.destId) {
+          updateLive(container);
+        }
       });
 
       inputEl.addEventListener('blur', () => {
@@ -361,22 +393,35 @@ window.PlannerView = (() => {
       });
     };
 
-    setupCombo(originInput, originList, destList, (id) => {
-      localState.originId = id;
-    });
-    setupCombo(destInput, destList, originList, (id) => {
-      localState.destId = id;
-    });
+    setupCombo(
+      originInput,
+      originList,
+      destList,
+      (id) => { localState.originId = id; },
+      () => { localState.originId = ''; }
+    );
+    setupCombo(
+      destInput,
+      destList,
+      originList,
+      (id) => { localState.destId = id; },
+      () => { localState.destId = ''; }
+    );
 
     container.querySelector('#swapOriginDestBtn').addEventListener('click', () => {
-      const tmp = localState.originId;
+      const tmpId = localState.originId;
       localState.originId = localState.destId;
-      localState.destId = tmp;
-      originInput.value = getStopDisplayLabel(localState.originId);
-      destInput.value = getStopDisplayLabel(localState.destId);
+      localState.destId = tmpId;
+
+      const tmpVal = originInput.value;
+      originInput.value = destInput.value;
+      destInput.value = tmpVal;
+
       originList.style.display = 'none';
       destList.style.display = 'none';
-      updateLive(container);
+      if (localState.originId && localState.destId) {
+        updateLive(container);
+      }
     });
 
     container.querySelectorAll('#fareModeGroup .seg-btn').forEach((btn) => {
@@ -410,6 +455,10 @@ window.PlannerView = (() => {
   function updateLive(container) {
     const area = container.querySelector('#plannerResultsArea');
     if (!area) return;
+    if (!localState.originId || !localState.destId) {
+      area.innerHTML = renderResultsHtml(null);
+      return;
+    }
     const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
     area.innerHTML = renderResultsHtml(plan);
     bindItineraryClicks(container);

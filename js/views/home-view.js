@@ -7,6 +7,35 @@ window.HomeView = (() => {
   const { routes, stops } = window.PINGTUNG_DATA;
   let searchBound = false;
 
+  const BANNER_STORAGE_KEY = 'ptbus_home_banner_idx_v1';
+  const BANNERS = [
+    { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng' },
+    { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory' },
+    { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun' },
+    { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu' },
+    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi' }
+  ];
+
+  function loadBannerIndex() {
+    try {
+      const n = Number(localStorage.getItem(BANNER_STORAGE_KEY));
+      if (Number.isInteger(n) && n >= 0 && n < BANNERS.length) return n;
+    } catch {
+      // ignore storage errors
+    }
+    return 0;
+  }
+
+  function saveBannerIndex(idx) {
+    try {
+      localStorage.setItem(BANNER_STORAGE_KEY, String(idx));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  let bannerIdx = loadBannerIndex();
+
   function escapeHtml(str) {
     return String(str || '').replace(/[&<>"']/g, (m) => ({
       '&': '&amp;',
@@ -34,11 +63,21 @@ window.HomeView = (() => {
   }
 
   function render(container) {
+    const activeBanner = BANNERS[bannerIdx] || BANNERS[0];
     container.innerHTML = `
       <div class="section-stack home-stack">
-        <div class="landmark-banner banner-dapeng home-banner">
-          <img src="assets/banners/dapeng.jpg" alt="屏東・國境之南" loading="eager" onerror="this.style.display='none'" />
-          <span class="landmark-pill">屏東・國境之南</span>
+        <div class="landmark-banner ${activeBanner.cls} home-banner" id="homeBannerCarousel">
+          <img
+            id="homeBannerImg"
+            class="home-banner-img"
+            src="${activeBanner.src}"
+            alt="${activeBanner.label}"
+            loading="eager"
+            onerror="this.style.display='none'"
+          />
+          <button type="button" class="banner-nav-btn banner-prev" id="homeBannerPrev" aria-label="上一張風景">‹</button>
+          <button type="button" class="banner-nav-btn banner-next" id="homeBannerNext" aria-label="下一張風景">›</button>
+          <span class="landmark-pill" id="homeBannerPill">${activeBanner.label}</span>
         </div>
 
         <div class="sim-control-bar home-status-bar">
@@ -137,6 +176,63 @@ window.HomeView = (() => {
         window.AppStore.navigateToRoute(btn.dataset.shortcutRoute, btn.dataset.shortcutDir || 'outbound', 'home');
       });
     });
+
+    const bannerEl = container.querySelector('#homeBannerCarousel');
+    const bannerImg = container.querySelector('#homeBannerImg');
+    const bannerPill = container.querySelector('#homeBannerPill');
+    const switchBanner = (delta) => {
+      if (!bannerEl || !bannerImg || !bannerPill) return;
+      const nextIdx = (bannerIdx + delta + BANNERS.length) % BANNERS.length;
+      if (nextIdx === bannerIdx) return;
+      bannerIdx = nextIdx;
+      saveBannerIndex(bannerIdx);
+      const next = BANNERS[bannerIdx];
+
+      bannerImg.classList.add('is-fading');
+      setTimeout(() => {
+        bannerEl.className = `landmark-banner ${next.cls} home-banner`;
+        bannerImg.style.display = 'block';
+        bannerImg.src = next.src;
+        bannerImg.alt = next.label;
+        bannerPill.textContent = next.label;
+        requestAnimationFrame(() => {
+          bannerImg.classList.remove('is-fading');
+        });
+      }, 150);
+    };
+
+    container.querySelector('#homeBannerPrev')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      switchBanner(-1);
+    });
+    container.querySelector('#homeBannerNext')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      switchBanner(1);
+    });
+
+    if (bannerEl) {
+      let touchStartX = null;
+      let touchStartY = null;
+      bannerEl.addEventListener('touchstart', (e) => {
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+      }, { passive: true });
+
+      bannerEl.addEventListener('touchend', (e) => {
+        if (touchStartX === null) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        touchStartX = null;
+        touchStartY = null;
+        if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
+          switchBanner(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+    }
 
     const refreshBtn = container.querySelector('#homeRefreshBtn');
     if (refreshBtn) {

@@ -2732,3 +2732,69 @@ body {
 .hsp-dot.city { background: #1F4E4A; }
 .hsp-dot.intercity { background: #C06344; }
 .hsp-dot.stop { background: #2E669E; }
+
+
+/* =========================================================
+   首頁風景橫幅：淡入淡出切換 ＋ 隱藏式左右箭頭
+   ========================================================= */
+
+.home-banner {
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.home-banner-img {
+  opacity: 1;
+  transition: opacity 0.28s ease;
+}
+
+.home-banner-img.is-fading {
+  opacity: 0;
+}
+
+.banner-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 253, 249, 0.35);
+  border-radius: 50%;
+  background: rgba(31, 78, 74, 0.42);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #FFFDF9;
+  font-size: 1.35rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.28;
+  transition: opacity 0.22s ease, background 0.18s ease, transform 0.15s ease;
+}
+
+.banner-nav-btn.banner-prev { left: 10px; }
+.banner-nav-btn.banner-next { right: 10px; }
+
+.banner-nav-btn:active {
+  opacity: 0.95;
+  background: rgba(31, 78, 74, 0.68);
+  transform: translateY(-50%) scale(0.94);
+}
+
+@media (hover: hover) {
+  .banner-nav-btn {
+    opacity: 0;
+  }
+  .home-banner:hover .banner-nav-btn,
+  .home-banner:focus-within .banner-nav-btn {
+    opacity: 0.85;
+  }
+  .banner-nav-btn:hover {
+    opacity: 1;
+    background: rgba(31, 78, 74, 0.68);
+  }
+}

@@ -377,18 +377,42 @@ window.AppStore = (() => {
     }
   }
 
+  let tdxSyncing = false;
+  let tdxSlowTimer = null;
+  let tdxSlowNotice = false;
+
   function syncModeToolbarUi() {
     const clockEl = document.getElementById('simClockText');
-    if (clockEl) {
+    const homeClockEl = document.getElementById('homeClockText');
+    const refreshBtn = document.getElementById('btnRefreshTdx');
+    const homeRefreshBtn = document.getElementById('homeRefreshBtn');
+
+    let text;
+    if (tdxSyncing) {
+      text = tdxSlowNotice ? '連線較慢，請再稍等一下…' : '資料更新中，請稍等…';
+    } else {
       const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
       const syncTime = window.BusSimulator.state.tdxConfig.lastSyncTime;
-      const text = window.BusSimulator.state.tdxConfig.enabled
+      text = window.BusSimulator.state.tdxConfig.enabled
         ? `TDX 官方即時 (${syncTime ? syncTime.slice(0, 5) : nowStr})`
-        : `TDX 官方即時 連線中 (${nowStr})`;
-      clockEl.textContent = text;
-      const homeClockEl = document.getElementById('homeClockText');
-      if (homeClockEl) homeClockEl.textContent = text;
+        : 'TDX 官方即時（暫未連線）';
     }
+
+    if (clockEl) {
+      clockEl.innerHTML = tdxSyncing
+        ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${text}</span>`
+        : text;
+    }
+    if (homeClockEl) {
+      homeClockEl.innerHTML = tdxSyncing
+        ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${text}</span>`
+        : text;
+    }
+    [refreshBtn, homeRefreshBtn].forEach((b) => {
+      if (!b) return;
+      b.disabled = tdxSyncing;
+      b.classList.toggle('is-spinning', tdxSyncing);
+    });
   }
 
   // --- 主題與無障礙大字體 ---
@@ -472,19 +496,33 @@ window.AppStore = (() => {
       }
     });
 
-    // 純 TDX 即時模式：立即更新按鈕
+    // 純 TDX 即時模式：立即更新按鈕（防連點＋4 秒慢速提醒）
     const refreshTdx = async () => {
-      const btn = document.getElementById('btnRefreshTdx');
-      if (btn) btn.textContent = '…';
-      const res = await window.BusSimulator.tryAutoConnectCloudTdx();
-      const active = window.BusSimulator.state.activeDetailRoute;
-      if (active && active.tdxType === 'InterCity') {
-        await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
-      }
-      if (btn) btn.textContent = '↻';
+      if (tdxSyncing) return;
+      tdxSyncing = true;
+      tdxSlowNotice = false;
+      clearTimeout(tdxSlowTimer);
+      tdxSlowTimer = setTimeout(() => {
+        if (tdxSyncing) {
+          tdxSlowNotice = true;
+          syncModeToolbarUi();
+        }
+      }, 4000);
       syncModeToolbarUi();
-      renderActiveView(true);
-      showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
+      try {
+        const res = await window.BusSimulator.tryAutoConnectCloudTdx();
+        const active = window.BusSimulator.state.activeDetailRoute;
+        if (active && active.tdxType === 'InterCity') {
+          await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
+        }
+        showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
+      } finally {
+        clearTimeout(tdxSlowTimer);
+        tdxSyncing = false;
+        tdxSlowNotice = false;
+        syncModeToolbarUi();
+        renderActiveView(true);
+      }
     };
     window.AppStore.refreshTdx = refreshTdx;
     document.getElementById('btnRefreshTdx')?.addEventListener('click', refreshTdx);
@@ -529,15 +567,30 @@ window.AppStore = (() => {
     renderActiveView(true);
 
     // 優先載入靜態路線索引檔 js/data/routes-index.json，只在即時動態時呼叫 /api/tdx/live
+    tdxSyncing = true;
+    tdxSlowNotice = false;
+    clearTimeout(tdxSlowTimer);
+    tdxSlowTimer = setTimeout(() => {
+      if (tdxSyncing) {
+        tdxSlowNotice = true;
+        syncModeToolbarUi();
+      }
+    }, 4000);
+    syncModeToolbarUi();
+
     window.BusSimulator.loadStaticRoutesIndex().then((idxRes) => {
       if (idxRes && idxRes.ok) renderActiveView(true);
       return window.BusSimulator.tryAutoConnectCloudTdx();
     }).then((res) => {
       if (res && res.ok) {
-        syncModeToolbarUi();
-        renderActiveView(true);
         showToast('已自動連線雲端 TDX 即時動態（無需輸入金鑰）', 3200);
       }
+    }).finally(() => {
+      clearTimeout(tdxSlowTimer);
+      tdxSyncing = false;
+      tdxSlowNotice = false;
+      syncModeToolbarUi();
+      renderActiveView(true);
     });
 
     // 訂閱模擬引擎更新並定時推進（每 500ms 更新一次，平滑移動公車）

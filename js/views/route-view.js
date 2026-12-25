@@ -62,7 +62,11 @@ window.RouteView = (() => {
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>🚌 屏東公車路線查詢</h2>
-            <span class="pill-badge pill-info">MVP 第一階段</span>
+            ${
+              !window.BusSimulator.state.tdxConfig.enabled
+                ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
+                : ''
+            }
           </div>
           <div class="search-input-wrap">
             <span class="search-icon">🔍</span>
@@ -132,6 +136,8 @@ window.RouteView = (() => {
               ${
                 activeBuses.length > 0
                   ? `<span class="live-dot-text">● ${activeBuses.length} 台車行駛中</span>`
+                  : !window.BusSimulator.state.tdxConfig.enabled
+                  ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中…</span>`
                   : `<span class="tag-subtle">非發車時段 / 末班駛離</span>`
               }
               ${

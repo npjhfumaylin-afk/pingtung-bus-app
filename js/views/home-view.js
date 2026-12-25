@@ -104,12 +104,23 @@ window.HomeView = (() => {
     }
   }
 
-  function renderWeatherInner(data, failed = false) {
-    if (failed || !data) {
+  let weatherFetching = false;
+
+  function renderWeatherInner(data, failed = false, slow = false) {
+    if (failed) {
       return `
         <div class="hw-left">
           <span class="hw-icon" aria-hidden="true">${weatherSvg('cloud')}</span>
-          <span class="hw-text">屏東市・${failed ? '暫無法取得天氣' : '載入天氣中…'}</span>
+          <span class="hw-text">屏東市・暫無法取得天氣</span>
+        </div>
+        <button type="button" class="loading-retry-btn" id="homeWeatherRetryBtn">重試</button>
+      `;
+    }
+    if (!data) {
+      return `
+        <div class="hw-left">
+          <span class="hw-icon" aria-hidden="true">${weatherSvg('cloud')}</span>
+          <span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${slow ? '連線較慢，請再稍等一下…' : '天氣載入中，請稍等…'}</span>
         </div>
       `;
     }
@@ -128,16 +139,41 @@ window.HomeView = (() => {
     `;
   }
 
-  async function ensureWeatherLoaded(container) {
-    const el = container.querySelector('#homeWeatherCard');
-    if (!el) return;
-    const cached = loadWeatherCache();
-    if (cached) {
-      el.innerHTML = renderWeatherInner(cached, false);
-      return;
+  function bindWeatherRetry(container) {
+    const btn = container?.querySelector('#homeWeatherRetryBtn') || document.getElementById('homeWeatherRetryBtn');
+    if (btn) {
+      btn.addEventListener('click', () => ensureWeatherLoaded(container, true));
     }
+  }
+
+  async function ensureWeatherLoaded(container, force = false) {
+    const el = container?.querySelector('#homeWeatherCard') || document.getElementById('homeWeatherCard');
+    if (!el) return;
+    if (!force) {
+      const cached = loadWeatherCache();
+      if (cached) {
+        el.innerHTML = renderWeatherInner(cached, false);
+        return;
+      }
+    }
+    if (weatherFetching) return;
+    weatherFetching = true;
+    el.innerHTML = renderWeatherInner(null, false, false);
+
+    const slowTimer = setTimeout(() => {
+      if (weatherFetching) {
+        const liveEl = document.getElementById('homeWeatherCard');
+        if (liveEl) liveEl.innerHTML = renderWeatherInner(null, false, true);
+      }
+    }, 4000);
+
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutTimer = setTimeout(() => {
+      if (ctrl) ctrl.abort();
+    }, 13000);
+
     try {
-      const res = await fetch(OPEN_METEO_URL, { method: 'GET' });
+      const res = await fetch(OPEN_METEO_URL, { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       const code = json?.current?.weather_code;
@@ -152,7 +188,14 @@ window.HomeView = (() => {
       if (liveEl) liveEl.innerHTML = renderWeatherInner(data, false);
     } catch {
       const liveEl = document.getElementById('homeWeatherCard');
-      if (liveEl) liveEl.innerHTML = renderWeatherInner(null, true);
+      if (liveEl) {
+        liveEl.innerHTML = renderWeatherInner(null, true);
+        bindWeatherRetry(container);
+      }
+    } finally {
+      clearTimeout(slowTimer);
+      clearTimeout(timeoutTimer);
+      weatherFetching = false;
     }
   }
 

@@ -47,6 +47,9 @@ window.CrowdingLabView = (() => {
   function renderBusCardsHtml(visibleBuses) {
     if (visibleBuses.length === 0) {
       const q = (localState.busFilterQuery || '').trim();
+      if (!q && !window.BusSimulator.state.tdxConfig.enabled) {
+        return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;"><span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
+      }
       return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前尚無線上營運車輛'}</div>`;
     }
     return visibleBuses

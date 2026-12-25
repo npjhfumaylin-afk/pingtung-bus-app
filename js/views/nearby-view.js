@@ -20,6 +20,8 @@ window.NearbyView = (() => {
     remoteStations: [],
     remoteKey: '',
     remoteLoading: false,
+    remoteSlow: false,
+    gpsLoading: false,
     remoteCache: new Map()
   };
 
@@ -156,10 +158,29 @@ window.NearbyView = (() => {
     if (localState.remoteLoading && localState.remoteKey === key) return;
 
     localState.remoteLoading = true;
+    localState.remoteSlow = false;
     localState.remoteKey = key;
+    const statusSlot = container.querySelector('#nearbyLoadingNote');
+    if (statusSlot) {
+      statusSlot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>`;
+    }
+    const slowTimer = setTimeout(() => {
+      if (localState.remoteLoading && localState.remoteKey === key) {
+        localState.remoteSlow = true;
+        const slot = container.querySelector('#nearbyLoadingNote');
+        if (slot) {
+          slot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>連線較慢，請再稍等一下…</span>`;
+        }
+      }
+    }, 4000);
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutTimer = setTimeout(() => {
+      if (ctrl) ctrl.abort();
+    }, 13000);
+
     try {
       const url = `/api/tdx/nearby?lat=${encodeURIComponent(localState.lat)}&lng=${encodeURIComponent(localState.lng)}&radius=${localState.radiusMeters}`;
-      const res = await fetch(url, { method: 'GET' });
+      const res = await fetch(url, { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
       if (!res.ok) return;
       const json = await res.json();
       const stations = Array.isArray(json.stations) ? json.stations : [];
@@ -173,7 +194,12 @@ window.NearbyView = (() => {
     } catch {
       // ignore network error; local routes-index fallback remains displayed
     } finally {
+      clearTimeout(slowTimer);
+      clearTimeout(timeoutTimer);
       localState.remoteLoading = false;
+      localState.remoteSlow = false;
+      const slot = container.querySelector('#nearbyLoadingNote');
+      if (slot) slot.innerHTML = '';
     }
   }
 
@@ -233,6 +259,7 @@ window.NearbyView = (() => {
           </div>
         </div>
 
+        <div id="nearbyLoadingNote" class="inline-loading-row"></div>
         <div id="nearbyStopsList" class="nearby-stops-list">
           ${renderNearbyListHtml(nearby)}
         </div>
@@ -333,13 +360,21 @@ window.NearbyView = (() => {
     const gpsBtn = container.querySelector('#btnUseRealGps');
     if (gpsBtn) {
       gpsBtn.addEventListener('click', () => {
+        if (localState.gpsLoading) return;
         if (!navigator.geolocation) {
           window.AppStore.showToast('此瀏覽器不支援 GPS 定位');
           return;
         }
+        localState.gpsLoading = true;
+        gpsBtn.disabled = true;
         gpsBtn.textContent = '定位中...';
+        const slot = container.querySelector('#nearbyLoadingNote');
+        if (slot) {
+          slot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>`;
+        }
         navigator.geolocation.getCurrentPosition(
           (pos) => {
+            localState.gpsLoading = false;
             localState.lat = pos.coords.latitude;
             localState.lng = pos.coords.longitude;
             localState.isRealGps = true;
@@ -350,11 +385,12 @@ window.NearbyView = (() => {
             render(container);
           },
           (err) => {
+            localState.gpsLoading = false;
             localState.gpsStatus = `無法取得定位 (${err.message})，維持模擬座標`;
             render(container);
             window.AppStore.showToast('未能取得定位權限，可使用下方屏東地點測試');
           },
-          { timeout: 6000 }
+          { timeout: 10000 }
         );
       });
     }

@@ -57,22 +57,64 @@ window.PlannerView = (() => {
     return String(str || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
 
+  const POPULAR_STOP_NAMES = [
+    '屏東轉運站',
+    '屏東車站',
+    '潮州轉運站',
+    '潮州車站',
+    '東港轉運站',
+    '恆春轉運站',
+    '水門轉運站',
+    '東寧市場',
+    '內埔',
+    '屏東科技大學',
+    '美和科大',
+    '萬丹',
+    '里港',
+    '枋寮',
+    '墾丁小灣',
+    '屏東大學民生校區',
+    '勝利星村',
+    '屏東公園'
+  ];
+
   function renderSuggestItemsHtml(list, query) {
     const q = String(query || '').trim().toLowerCase();
-    const matched = list.filter((s) => {
-      if (!q) return true;
-      return s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q) || s.label.toLowerCase().includes(q);
-    });
-    const shown = matched.slice(0, 40);
-    if (shown.length === 0) {
-      return `<div style="padding:10px 12px;color:#64748b;font-size:0.88rem;">找不到符合「${escapeAttr(query)}」的站牌</div>`;
+    let shown;
+    let footerHtml = '';
+
+    if (!q) {
+      // 沒打字時：優先顯示熱門大站與樞紐站點，底部明確提示全縣總站數
+      const popular = [];
+      const seen = new Set();
+      POPULAR_STOP_NAMES.forEach((pName) => {
+        const hit = list.find((s) => s.name === pName || s.name.includes(pName));
+        if (hit && !seen.has(hit.id)) {
+          seen.add(hit.id);
+          popular.push(hit);
+        }
+      });
+      shown = popular.length > 0 ? popular : list.slice(0, 20);
+      footerHtml = `<div style="padding:9px 12px;background:#f8fafc;color:#475569;font-size:0.82rem;text-align:center;">共 ${list.length} 站，請輸入站名或鄉鎮市關鍵字快速搜尋</div>`;
+    } else {
+      // 有輸入關鍵字時：搜尋完整去重複站點陣列（不漏站）
+      const matched = list.filter(
+        (s) => s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
+      );
+      if (matched.length === 0) {
+        return `<div style="padding:10px 12px;color:#64748b;font-size:0.88rem;">找不到符合「${escapeAttr(query)}」的站牌</div>`;
+      }
+      shown = matched;
+      footerHtml = `<div style="padding:7px 12px;background:#f8fafc;color:#64748b;font-size:0.8rem;text-align:center;">共篩選出 ${matched.length} 站</div>`;
     }
-    return shown
+
+    const itemsHtml = shown
       .map(
         (s) =>
           `<button type="button" class="planner-suggest-item" data-stop-id="${escapeAttr(s.id)}" data-stop-label="${escapeAttr(s.label)}" style="display:flex;width:100%;text-align:left;padding:9px 12px;border:0;border-bottom:1px solid #f1f5f9;background:#fff;cursor:pointer;font-size:0.9rem;color:#0f172a;align-items:center;gap:6px;"><span style="color:#0284c7;font-weight:600;white-space:nowrap;">[${escapeAttr(s.area)}]</span><span>${escapeAttr(s.name)}</span></button>`
       )
       .join('');
+    return itemsHtml + footerHtml;
   }
 
   function fetchOfficialFaresForPlan(container, plan) {
@@ -92,14 +134,12 @@ window.PlannerView = (() => {
       }
     });
     if (tasks.length === 0) return;
-    Promise.all(tasks).then((results) => {
-      if (results.some((r) => r && r.full > 0)) {
-        const area = container.querySelector('#plannerResultsArea');
-        if (!area) return;
-        const freshPlan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
-        area.innerHTML = renderResultsHtml(freshPlan);
-        bindItineraryClicks(container);
-      }
+    Promise.allSettled(tasks).then(() => {
+      const area = container.querySelector('#plannerResultsArea');
+      if (!area) return;
+      const freshPlan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
+      area.innerHTML = renderResultsHtml(freshPlan);
+      bindItineraryClicks(container);
     });
   }
 
@@ -209,7 +249,7 @@ window.PlannerView = (() => {
                           <div class="it-stops-summary">${item.fromStop.name} ➔ ${item.toStop.name}（共 ${item.stopCount} 站）</div>
                         </div>
                       </div>
-                      <div class="it-price-tag">NT$ ${price}</div>
+                      <div class="it-price-tag">${item.fare?.isEstimate ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
                     </div>
 
                     <div class="it-metrics">
@@ -249,7 +289,7 @@ window.PlannerView = (() => {
                         <span class="chain-arrow">➜</span>
                         <span class="route-num-badge xs" style="background:${tr.leg2.route.color}">${tr.leg2.route.number}</span>
                       </div>
-                      <div class="it-price-tag">NT$ ${price}</div>
+                      <div class="it-price-tag">${(tr.leg1?.fare?.isEstimate || tr.leg2?.fare?.isEstimate) ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
                     </div>
 
                     <div class="transfer-legs">
@@ -305,6 +345,7 @@ window.PlannerView = (() => {
         const label = item.dataset.stopLabel;
         inputEl.value = label;
         listEl.style.display = 'none';
+        inputEl.blur();
         onSelectId(id);
         updateLive(container);
       });

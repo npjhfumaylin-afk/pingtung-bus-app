@@ -807,8 +807,19 @@ export default {
         return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
       }
 
+      const extractZhText = (val) => {
+        if (!val) return '';
+        if (typeof val === 'string') return val;
+        if (typeof val === 'object') {
+          if (typeof val.Zh_tw === 'string') return val.Zh_tw;
+          if (typeof val.StopName === 'string') return val.StopName;
+          if (val.StopName && typeof val.StopName.Zh_tw === 'string') return val.StopName.Zh_tw;
+        }
+        return '';
+      };
+
       const normName = (s) =>
-        String(s || '')
+        extractZhText(s)
           .replace(/[（(][^）)]*[）)]/g, '')
           .replace(/預約站/g, '')
           .replace(/\s+/g, '')
@@ -829,7 +840,7 @@ export default {
           if (!Number.isFinite(price) || price <= 0) continue;
           const tt = Number(f?.TicketType);
           const fc = Number(f?.FareClass);
-          const fName = String(f?.FareName || '');
+          const fName = extractZhText(f?.FareName);
           // 單程現金/一般全票
           if (
             full === null &&
@@ -857,15 +868,17 @@ export default {
       const matchFareFromRecords = (records) => {
         const list = toArray(records);
         for (const rec of list) {
-          // 1. OD Fares（起訖點精準票價，公路客運主要使用）
+          // 1. OD Fares（起訖點精準票價，公路客運主要使用；支援字串或 { Zh_tw } 物件）
           const odFares = toArray(rec?.ODFares);
           if (odFares.length > 0 && fromNorm && toNorm) {
             for (const od of odFares) {
-              const oName = normName(od?.OriginStop?.StopName);
-              const dName = normName(od?.DestinationStop?.StopName);
+              const oName = normName(od?.OriginStop?.StopName ?? od?.OriginStopName ?? od?.OriginStop);
+              const dName = normName(od?.DestinationStop?.StopName ?? od?.DestinationStopName ?? od?.DestinationStop);
               if (
-                (oName === fromNorm && dName === toNorm) ||
-                (oName === toNorm && dName === fromNorm)
+                oName &&
+                dName &&
+                ((oName === fromNorm && dName === toNorm) ||
+                  (oName === toNorm && dName === fromNorm))
               ) {
                 const fh = extractFullHalf(od?.Fares);
                 if (fh) {
@@ -879,11 +892,13 @@ export default {
           const stageFares = toArray(rec?.StageFares);
           if (stageFares.length > 0 && fromNorm && toNorm) {
             for (const st of stageFares) {
-              const oName = normName(st?.OriginStage?.StopName);
-              const dName = normName(st?.DestinationStage?.StopName);
+              const oName = normName(st?.OriginStage?.StopName ?? st?.OriginStageName ?? st?.OriginStage);
+              const dName = normName(st?.DestinationStage?.StopName ?? st?.DestinationStageName ?? st?.DestinationStage);
               if (
-                (oName === fromNorm && dName === toNorm) ||
-                (oName === toNorm && dName === fromNorm)
+                oName &&
+                dName &&
+                ((oName === fromNorm && dName === toNorm) ||
+                  (oName === toNorm && dName === fromNorm))
               ) {
                 const fh = extractFullHalf(st?.Fares);
                 if (fh) {

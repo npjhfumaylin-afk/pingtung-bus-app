@@ -124,22 +124,23 @@ window.RoutePlanner = (() => {
     }
   }
 
-  // 計算特定路線上兩站之間的票價：優先官方真實票價；無官方資料時改以 Haversine 里程估算
+  // 計算特定路線上兩站之間的票價：優先官方真實票價；查無時改以 Haversine 里程估算（不永遠卡在「查詢中」）
   function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null) {
     const fStop = fromStop || null;
     const tStop = toStop || null;
+    const cacheKey = fStop && tStop ? getFareCacheKey(route.number, fStop.name, tStop.name) : null;
+    const hasResolved = cacheKey ? officialFareCache.has(cacheKey) : false;
+    const cached = cacheKey ? officialFareCache.get(cacheKey) : null;
+    const isPending = cacheKey ? fareInFlight.has(cacheKey) : false;
 
-    if (fStop && tStop) {
-      const cached = officialFareCache.get(getFareCacheKey(route.number, fStop.name, tStop.name));
-      if (cached && cached.full > 0) {
-        return {
-          full: cached.full,
-          half: cached.half,
-          isEstimate: false,
-          source: cached.source,
-          note: cached.note
-        };
-      }
+    if (cached && cached.full > 0) {
+      return {
+        full: cached.full,
+        half: cached.half,
+        isEstimate: false,
+        source: cached.source,
+        note: cached.note
+      };
     }
 
     if (route.fareType === 'segment') {
@@ -152,16 +153,24 @@ window.RoutePlanner = (() => {
       };
     }
 
+    const isDefaultCoord = (s) =>
+      !s ||
+      (Math.abs(Number(s.lat) - 22.6693) < 0.0002 && Math.abs(Number(s.lng) - 120.4862) < 0.0002);
+
     // 公路客運無官方票價回傳時，改用 Haversine 里程估算（絕不用站數 × 單價亂算）
     const hasCoords =
       fStop &&
       tStop &&
+      !isDefaultCoord(fStop) &&
+      !isDefaultCoord(tStop) &&
       Number.isFinite(Number(fStop.lat)) &&
       Number.isFinite(Number(fStop.lng)) &&
       Number.isFinite(Number(tStop.lat)) &&
       Number.isFinite(Number(tStop.lng)) &&
       (Math.abs(Number(fStop.lat) - Number(tStop.lat)) > 0.0005 ||
         Math.abs(Number(fStop.lng) - Number(tStop.lng)) > 0.0005);
+
+    const statusSuffix = isPending && !hasResolved ? '，讀取官方票價中' : '，未取得官方起訖票價';
 
     if (hasCoords && window.BusSimulator?.haversineMeters) {
       const straightKm = window.BusSimulator.haversineMeters(fStop.lat, fStop.lng, tStop.lat, tStop.lng) / 1000;
@@ -173,7 +182,8 @@ window.RoutePlanner = (() => {
         full,
         half: Math.round(full / 2),
         isEstimate: true,
-        note: `依里程預估（約 ${roadKm.toFixed(1)} km，查詢官方票價中）`
+        pending: isPending && !hasResolved,
+        note: `依里程估計（約 ${roadKm.toFixed(1)} km${statusSuffix}）`
       };
     }
 
@@ -182,7 +192,8 @@ window.RoutePlanner = (() => {
       full: base,
       half: Math.round(base / 2),
       isEstimate: true,
-      note: '依里程預估（查詢官方票價中）'
+      pending: isPending && !hasResolved,
+      note: `最低里程估計（${hasResolved ? '依基本里程起算' : '讀取官方票價中'}）`
     };
   }
 

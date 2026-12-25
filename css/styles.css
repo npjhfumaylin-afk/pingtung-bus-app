@@ -3262,3 +3262,219 @@ body {
     background: var(--skel-base);
   }
 }
+
+
+/* =========================================================
+   一鍵清除鈕 ＋ 搜尋紀錄膠囊 ＋ 2px 即時更新進度條
+   ========================================================= */
+
+.input-clear-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.input-clear-wrap .text-input {
+  width: 100%;
+  padding-right: 34px !important;
+}
+
+.clear-x-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.clear-x-btn:hover {
+  background: rgba(31, 78, 74, 0.08);
+  color: var(--text-primary);
+}
+
+.clear-x-btn.in-header {
+  right: 8px;
+  color: #7C7367;
+}
+
+.clear-x-btn.in-header:hover {
+  color: #1F4E4A;
+}
+
+.home-header-search input {
+  padding-right: 36px;
+}
+
+/* 隱藏原生 search 清除鈕，統一使用線性 x SVG */
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* 最近搜尋紀錄膠囊列 */
+.recent-history-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recent-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recent-history-title {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.recent-clear-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.recent-clear-link:hover {
+  color: var(--brand-accent);
+}
+
+.recent-history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-chip:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+[data-theme="dark"] .recent-chip {
+  background: #22302C;
+  border-color: #2B3B36;
+  color: #D7D2C8;
+}
+
+[data-theme="dark"] .recent-chip:hover {
+  border-color: #6EBAB2;
+  color: #EFEAE0;
+}
+
+/* 2px 即時更新倒數細進度條 */
+.sim-control-bar {
+  position: relative;
+}
+
+.tdx-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(31, 78, 74, 0.12);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tdx-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: #5C9172;
+  transform-origin: left center;
+  transition: width 0.25s linear;
+}
+
+[data-theme="dark"] .tdx-progress-track {
+  background: rgba(110, 186, 178, 0.14);
+}
+
+[data-theme="dark"] .tdx-progress-fill {
+  background: #6EBAB2;
+}
+
+.tdx-progress-track.is-loading .tdx-progress-fill {
+  width: 45% !important;
+  animation: ptProgressFlow 1.2s ease-in-out infinite;
+  transition: none;
+}
+
+.tdx-progress-track.is-paused .tdx-progress-fill {
+  opacity: 0.35;
+}
+
+@keyframes ptProgressFlow {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(240%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tdx-progress-fill {
+    transition: none;
+  }
+  .tdx-progress-track.is-loading .tdx-progress-fill {
+    animation: none;
+    width: 100% !important;
+    transform: none;
+    opacity: 0.45;
+  }
+}
+
+
+/* =========================================================
+   PWA 安全間距（Safe Area Inset）
+   ========================================================= */
+
+.app-header {
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
+}
+
+.header-home-btn,
+.header-actions {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+}
+
+.bottom-nav {
+  padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+}
+
+.app-main {
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+}

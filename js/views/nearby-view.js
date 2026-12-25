@@ -372,6 +372,47 @@ window.NearbyView = (() => {
     return cardsHtml + toggleBtnHtml;
   }
 
+  const REAL_GPS_KEY = 'ptbus_real_gps_v1';
+
+  function inferNearestTownship(lat, lon) {
+    const allStops = Object.values(window.PINGTUNG_DATA.stops || {});
+    let bestStop = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < allStops.length; i++) {
+      const s = allStops[i];
+      if (!s) continue;
+      const slat = Number(s.lat);
+      const slng = Number(s.lng);
+      if (!Number.isFinite(slat) || !Number.isFinite(slng)) continue;
+      if (Math.abs(slat - 22.6693) < 0.0002 && Math.abs(slng - 120.4862) < 0.0002) continue;
+      const d = window.BusSimulator.haversineMeters(lat, lon, slat, slng);
+      if (d < bestDist) {
+        bestDist = d;
+        bestStop = s;
+      }
+    }
+    if (!bestStop || bestDist > 10000) return '屏東市';
+    if (window.RoutePlanner?.inferTownship) {
+      const tw = window.RoutePlanner.inferTownship(bestStop);
+      if (tw && tw !== '屏東縣') return tw;
+    }
+    if (bestStop.area && bestStop.area !== '屏東縣') return bestStop.area;
+    return '屏東市';
+  }
+
+  function saveRealGpsLocation(lat, lon) {
+    const township = inferNearestTownship(lat, lon);
+    try {
+      localStorage.setItem(
+        REAL_GPS_KEY,
+        JSON.stringify({ lat, lon, township, updatedAt: Date.now() })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    return township;
+  }
+
   function bindEvents(container) {
     const gpsBtn = container.querySelector('#btnUseRealGps');
     if (gpsBtn) {
@@ -397,7 +438,8 @@ window.NearbyView = (() => {
             localState.hasTriggeredSearch = true;
             localState.showAllStops = false;
             localState.locationLabel = '您的真實 GPS 位置';
-            localState.gpsStatus = `座標 ${localState.lat.toFixed(4)}, ${localState.lng.toFixed(4)}`;
+            const inferredTownship = saveRealGpsLocation(localState.lat, localState.lng);
+            localState.gpsStatus = `座標 ${localState.lat.toFixed(4)}, ${localState.lng.toFixed(4)}（${inferredTownship}）`;
             render(container);
           },
           (err) => {

@@ -6,6 +6,66 @@
 window.PlannerView = (() => {
   const { stops } = window.PINGTUNG_DATA;
 
+  const RECENT_TRIPS_KEY = 'ptbus_recent_trips_v1';
+  const MAX_RECENT_TRIPS = 5;
+
+  function loadRecentTrips() {
+    try {
+      const raw = localStorage.getItem(RECENT_TRIPS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_TRIPS) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordRecentTrip(fromId, toId) {
+    if (!fromId || !toId || fromId === toId) return;
+    const fStop = stops[fromId];
+    const tStop = stops[toId];
+    if (!fStop || !tStop) return;
+    const key = `${fromId}->${toId}`;
+    const list = loadRecentTrips().filter((x) => `${x.from}->${x.to}` !== key);
+    list.unshift({
+      from: fromId,
+      to: toId,
+      label: `${fStop.name} → ${tStop.name}`
+    });
+    try {
+      localStorage.setItem(RECENT_TRIPS_KEY, JSON.stringify(list.slice(0, MAX_RECENT_TRIPS)));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function clearRecentTrips() {
+    try {
+      localStorage.removeItem(RECENT_TRIPS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderRecentTripsHtml() {
+    const recents = loadRecentTrips().filter((t) => t && stops[t.from] && stops[t.to]);
+    if (recents.length === 0) return '';
+    return `
+      <div class="recent-history-bar" id="recentTripsBar">
+        <div class="recent-history-head">
+          <span class="recent-history-title">最近查詢</span>
+          <button type="button" class="recent-clear-link" id="clearRecentTripsBtn">清除紀錄</button>
+        </div>
+        <div class="recent-history-chips">
+          ${recents
+            .map(
+              (t, i) => `<button type="button" class="recent-chip" data-recent-trip-idx="${i}">${escapeAttr(t.label)}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
   const localState = {
     originId: '',
     destId: '',
@@ -217,12 +277,18 @@ window.PlannerView = (() => {
             <div class="planner-inputs">
               <div class="form-row" style="position:relative;">
                 <label for="originSearchInput">出發地點（可輸入站名或鄉鎮市）</label>
-                <input id="originSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入出發站名或鄉鎮市" value="${escapeAttr(originLabel)}" />
+                <div class="input-clear-wrap">
+                  <input id="originSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入出發站名或鄉鎮市" value="${escapeAttr(originLabel)}" />
+                  <button type="button" id="originClearBtn" class="clear-x-btn" aria-label="清除出發地點" title="清除" style="display:${originLabel ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
+                </div>
                 <div id="originSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
               </div>
               <div class="form-row" style="position:relative;">
                 <label for="destSearchInput">到達地點（可輸入站名或鄉鎮市）</label>
-                <input id="destSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入到達站名或鄉鎮市" value="${escapeAttr(destLabel)}" />
+                <div class="input-clear-wrap">
+                  <input id="destSearchInput" class="text-input plain" type="text" autocomplete="off" placeholder="輸入到達站名或鄉鎮市" value="${escapeAttr(destLabel)}" />
+                  <button type="button" id="destClearBtn" class="clear-x-btn" aria-label="清除到達地點" title="清除" style="display:${destLabel ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
+                </div>
                 <div id="destSuggestList" class="planner-suggest-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 20px rgba(15,23,42,0.14);z-index:40;margin-top:4px;"></div>
               </div>
             </div>
@@ -235,6 +301,8 @@ window.PlannerView = (() => {
               <button class="seg-btn ${localState.fareMode === 'half' ? 'active' : ''}" data-fare="half">半票/優待票</button>
             </div>
           </div>
+
+          ${renderRecentTripsHtml()}
 
           <div class="preset-loc-bar">
             <span class="preset-label">熱門通勤/觀光起訖組合：</span>
@@ -385,11 +453,18 @@ window.PlannerView = (() => {
 
   function bindEvents(container) {
     const originInput = container.querySelector('#originSearchInput');
+    const originClearBtn = container.querySelector('#originClearBtn');
     const originList = container.querySelector('#originSuggestList');
     const destInput = container.querySelector('#destSearchInput');
+    const destClearBtn = container.querySelector('#destClearBtn');
     const destList = container.querySelector('#destSuggestList');
 
-    const setupCombo = (inputEl, listEl, otherListEl, onSelectId, onClearId) => {
+    const syncClearBtns = () => {
+      if (originClearBtn) originClearBtn.style.display = originInput.value ? 'inline-flex' : 'none';
+      if (destClearBtn) destClearBtn.style.display = destInput.value ? 'inline-flex' : 'none';
+    };
+
+    const setupCombo = (inputEl, clearBtnEl, listEl, otherListEl, onSelectId, onClearId) => {
       let debounceTimer = null;
       const showSuggestions = (query) => {
         const allStops = getDeduplicatedStopsList();
@@ -405,12 +480,28 @@ window.PlannerView = (() => {
 
       inputEl.addEventListener('input', () => {
         if (onClearId) onClearId();
+        syncClearBtns();
         clearTimeout(debounceTimer);
         const val = inputEl.value;
         debounceTimer = setTimeout(() => {
           showSuggestions(val);
         }, 140);
       });
+
+      if (clearBtnEl) {
+        clearBtnEl.addEventListener('click', () => {
+          clearTimeout(debounceTimer);
+          inputEl.value = '';
+          if (onClearId) onClearId();
+          listEl.style.display = 'none';
+          syncClearBtns();
+          const area = container.querySelector('#plannerResultsArea');
+          if (area) area.innerHTML = renderResultsHtml(null);
+          const loadSlot = container.querySelector('#plannerLoadingNote');
+          if (loadSlot) loadSlot.innerHTML = '';
+          inputEl.focus();
+        });
+      }
 
       listEl.addEventListener('mousedown', (e) => {
         const item = e.target.closest('.planner-suggest-item');
@@ -423,7 +514,9 @@ window.PlannerView = (() => {
         listEl.style.display = 'none';
         inputEl.blur();
         onSelectId(id);
+        syncClearBtns();
         if (localState.originId && localState.destId) {
+          recordRecentTrip(localState.originId, localState.destId);
           updateLive(container);
         }
       });
@@ -437,6 +530,7 @@ window.PlannerView = (() => {
 
     setupCombo(
       originInput,
+      originClearBtn,
       originList,
       destList,
       (id) => { localState.originId = id; },
@@ -444,6 +538,7 @@ window.PlannerView = (() => {
     );
     setupCombo(
       destInput,
+      destClearBtn,
       destList,
       originList,
       (id) => { localState.destId = id; },
@@ -461,9 +556,27 @@ window.PlannerView = (() => {
 
       originList.style.display = 'none';
       destList.style.display = 'none';
+      syncClearBtns();
       if (localState.originId && localState.destId) {
         updateLive(container);
       }
+    });
+
+    container.querySelector('#clearRecentTripsBtn')?.addEventListener('click', () => {
+      clearRecentTrips();
+      container.querySelector('#recentTripsBar')?.remove();
+    });
+
+    container.querySelectorAll('[data-recent-trip-idx]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const recents = loadRecentTrips();
+        const t = recents[Number(chip.dataset.recentTripIdx)];
+        if (!t) return;
+        localState.originId = t.from;
+        localState.destId = t.to;
+        recordRecentTrip(t.from, t.to);
+        render(container);
+      });
     });
 
     container.querySelectorAll('#fareModeGroup .seg-btn').forEach((btn) => {
@@ -479,6 +592,7 @@ window.PlannerView = (() => {
         if (!t) return;
         localState.originId = t.from;
         localState.destId = t.to;
+        recordRecentTrip(t.from, t.to);
         render(container);
       });
     });

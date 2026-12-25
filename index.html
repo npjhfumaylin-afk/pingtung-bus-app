@@ -2,15 +2,20 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>屏東公車通 - 即時動態與智慧擁擠度 APP</title>
   <meta name="theme-color" content="#1F4E4A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="屏東公車通" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="icon" type="image/jpeg" href="assets/app-icon.jpg" />
-  <link rel="apple-touch-icon" href="assets/app-icon.jpg" />
+  <link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="css/styles.css" />
   <!-- 選用載入 Leaflet（若離線或無法連線 CDN，App 會自動無縫切換至內建互動向量地圖） -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -53,6 +58,9 @@
           </svg>
         </span>
         <input id="homeQuickSearchInput" type="search" autocomplete="off" placeholder="搜尋路線編號或站牌名稱" />
+        <button type="button" id="homeQuickSearchClearBtn" class="clear-x-btn in-header" aria-label="清除搜尋文字" title="清除" style="display:none;">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
         <div id="homeQuickSearchList" class="home-search-dropdown" style="display:none;"></div>
       </div>
     </header>
@@ -66,6 +74,7 @@
       <div class="sim-controls-right">
         <button id="btnRefreshTdx" class="sim-btn" title="立即重新抓取即時動態" aria-label="重新整理">↻</button>
       </div>
+      <div class="tdx-progress-track" id="tdxProgressTrack" aria-hidden="true"><div class="tdx-progress-fill" id="tdxProgressFill"></div></div>
     </div>
 
     <!-- 主內容捲動區 -->

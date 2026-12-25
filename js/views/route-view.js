@@ -6,6 +6,61 @@
 window.RouteView = (() => {
   const { stops, routes } = window.PINGTUNG_DATA;
 
+  const RECENT_ROUTES_KEY = 'ptbus_recent_routes_v1';
+  const MAX_RECENT_ROUTES = 5;
+
+  function loadRecentRoutes() {
+    try {
+      const raw = localStorage.getItem(RECENT_ROUTES_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_ROUTES) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordRecentRoute(routeId) {
+    const rid = String(routeId || '').trim();
+    if (!rid) return;
+    const list = loadRecentRoutes().filter((x) => x !== rid);
+    list.unshift(rid);
+    try {
+      localStorage.setItem(RECENT_ROUTES_KEY, JSON.stringify(list.slice(0, MAX_RECENT_ROUTES)));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function clearRecentRoutes() {
+    try {
+      localStorage.removeItem(RECENT_ROUTES_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderRecentRoutesHtml() {
+    const recents = loadRecentRoutes()
+      .map((rid) => window.BusSimulator.getRouteById(rid))
+      .filter(Boolean);
+    if (recents.length === 0) return '';
+    return `
+      <div class="recent-history-bar" id="recentRoutesBar">
+        <div class="recent-history-head">
+          <span class="recent-history-title">最近查看</span>
+          <button type="button" class="recent-clear-link" id="clearRecentRoutesBtn">清除紀錄</button>
+        </div>
+        <div class="recent-history-chips">
+          ${recents
+            .map(
+              (r) => `<button type="button" class="recent-chip" data-recent-route="${escapeHtml(r.id)}">${escapeHtml(r.number)} 路</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
   const localState = {
     query: '',
     category: 'all',
@@ -85,7 +140,7 @@ window.RouteView = (() => {
                 : ''
             }
           </div>
-          <div class="search-input-wrap">
+          <div class="search-input-wrap input-clear-wrap">
             <span class="search-icon">${window.Icons.svg('search')}</span>
             <input
               id="routeSearchInput"
@@ -94,8 +149,9 @@ window.RouteView = (() => {
               placeholder="輸入公車號（如 509、505）或站名（屏科大、墾丁）"
               value="${escapeHtml(localState.query)}"
             />
-            ${localState.query ? `<button id="clearRouteSearchBtn" class="icon-clear-btn" title="清除">✕</button>` : ''}
+            <button type="button" id="clearRouteSearchBtn" class="clear-x-btn" aria-label="清除搜尋文字" title="清除" style="display:${localState.query ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
           </div>
+          ${renderRecentRoutesHtml()}
           <div class="chip-row" id="routeCategoryChips">
             ${categories
               .map(
@@ -175,28 +231,54 @@ window.RouteView = (() => {
 
   function bindListEvents(container) {
     const input = container.querySelector('#routeSearchInput');
+    const clearBtn = container.querySelector('#clearRouteSearchBtn');
+    const updateRouteList = () => {
+      const listEl = container.querySelector('#routeCardsList');
+      if (listEl) {
+        const filtered = getFilteredRoutes();
+        listEl.innerHTML =
+          filtered.length === 0
+            ? `<div class="empty-state"><div class="empty-emoji">${window.Icons.svg('signpost')}</div><p>找不到符合條件的路線</p></div>`
+            : filtered.map((r) => renderRouteCardHtml(r)).join('');
+        bindCardClicks(container);
+      }
+    };
     if (input) {
       input.addEventListener('input', (e) => {
         localState.query = e.target.value;
-        const listEl = container.querySelector('#routeCardsList');
-        if (listEl) {
-          const filtered = getFilteredRoutes();
-          listEl.innerHTML =
-            filtered.length === 0
-              ? `<div class="empty-state"><div class="empty-emoji">${window.Icons.svg('signpost')}</div><p>找不到符合條件的路線</p></div>`
-              : filtered.map((r) => renderRouteCardHtml(r)).join('');
-          bindCardClicks(container);
-        }
+        if (clearBtn) clearBtn.style.display = localState.query ? 'inline-flex' : 'none';
+        updateRouteList();
       });
     }
 
-    const clearBtn = container.querySelector('#clearRouteSearchBtn');
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         localState.query = '';
-        render(container);
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+        clearBtn.style.display = 'none';
+        updateRouteList();
       });
     }
+
+    container.querySelector('#clearRecentRoutesBtn')?.addEventListener('click', () => {
+      clearRecentRoutes();
+      container.querySelector('#recentRoutesBar')?.remove();
+    });
+
+    container.querySelectorAll('[data-recent-route]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const rid = chip.dataset.recentRoute;
+        recordRecentRoute(rid);
+        localState.selectedRouteId = rid;
+        localState.selectedDir = 'outbound';
+        localState.returnToTab = null;
+        localState.showListMode = false;
+        render(container);
+      });
+    });
 
     const resetBtn = container.querySelector('#resetRouteFilterBtn');
     if (resetBtn) {
@@ -221,6 +303,7 @@ window.RouteView = (() => {
     container.querySelectorAll('.route-card').forEach((card) => {
       card.addEventListener('click', (e) => {
         if (e.target.closest('.fav-star-btn')) return;
+        recordRecentRoute(card.dataset.routeId);
         localState.selectedRouteId = card.dataset.routeId;
         localState.selectedDir = 'outbound';
         localState.returnToTab = null;
@@ -235,7 +318,7 @@ window.RouteView = (() => {
         const rid = btn.dataset.favRoute;
         const added = window.AppStore.toggleFavoriteRoute(rid);
         btn.classList.toggle('is-fav', added);
-        btn.textContent = added ? '★' : '☆';
+        btn.innerHTML = window.Icons.svg(added ? 'star-filled' : 'star');
         window.AppStore.showToast(added ? `已將 ${rid} 路加入我的最愛` : `已從我的最愛移除 ${rid} 路`);
       });
     });
@@ -1244,6 +1327,7 @@ window.RouteView = (() => {
   }
 
   function openRoute(routeId, dir = 'outbound', returnToTab = null) {
+    recordRecentRoute(routeId);
     localState.selectedRouteId = routeId;
     localState.selectedDir = dir;
     localState.returnToTab = returnToTab || null;

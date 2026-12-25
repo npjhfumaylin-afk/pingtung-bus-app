@@ -41,7 +41,8 @@ window.Icons = (() => {
     'arrow-left': '<path d="M19 12H5M12 19l-7-7 7-7"/>',
     'chevron-left': '<path d="M15 18l-6-6 6-6"/>',
     'chevron-right': '<path d="M9 18l6-6-6-6"/>',
-    signpost: '<path d="M12 3v18M5 6h12l2 2.5L17 11H5zM19 14H7l-2 2 2 2h12z"/>'
+    signpost: '<path d="M12 3v18M5 6h12l2 2.5L17 11H5zM19 14H7l-2 2 2 2h12z"/>',
+    x: '<path d="M18 6L6 18M6 6l12 12"/>'
   };
 
   function svg(name, className = '') {

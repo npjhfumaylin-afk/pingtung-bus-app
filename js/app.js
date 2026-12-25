@@ -377,9 +377,44 @@ window.AppStore = (() => {
     }
   }
 
+  const TDX_POLL_INTERVAL_MS = 20000;
   let tdxSyncing = false;
   let tdxSlowTimer = null;
   let tdxSlowNotice = false;
+  let tdxLastSyncAtMs = 0;
+  let tdxLastSyncOk = false;
+
+  function updateProgressBars() {
+    const tracks = [
+      document.getElementById('tdxProgressTrack'),
+      document.getElementById('homeProgressTrack')
+    ].filter(Boolean);
+    const fills = [
+      document.getElementById('tdxProgressFill'),
+      document.getElementById('homeProgressFill')
+    ].filter(Boolean);
+    if (tracks.length === 0) return;
+
+    if (tdxSyncing) {
+      tracks.forEach((t) => {
+        t.classList.add('is-loading');
+        t.classList.remove('is-paused');
+      });
+      return;
+    }
+
+    tracks.forEach((t) => t.classList.remove('is-loading'));
+    if (!tdxLastSyncOk || !tdxLastSyncAtMs) {
+      tracks.forEach((t) => t.classList.add('is-paused'));
+      fills.forEach((f) => { f.style.width = '0%'; });
+      return;
+    }
+
+    tracks.forEach((t) => t.classList.remove('is-paused'));
+    const elapsed = Math.max(0, Date.now() - tdxLastSyncAtMs);
+    const pct = Math.min(100, Math.max(0, (elapsed / TDX_POLL_INTERVAL_MS) * 100));
+    fills.forEach((f) => { f.style.width = `${pct.toFixed(1)}%`; });
+  }
 
   function syncModeToolbarUi() {
     const clockEl = document.getElementById('simClockText');
@@ -413,6 +448,7 @@ window.AppStore = (() => {
       b.disabled = tdxSyncing;
       b.classList.toggle('is-spinning', tdxSyncing);
     });
+    updateProgressBars();
   }
 
   // --- 主題與無障礙大字體 ---
@@ -423,6 +459,8 @@ window.AppStore = (() => {
     const themeBtn = document.getElementById('toggleThemeBtn');
     if (fontBtn) fontBtn.textContent = state.largeFont ? 'A-' : 'A+';
     if (themeBtn) themeBtn.innerHTML = state.theme === 'dark' ? window.Icons.svg('sun') : window.Icons.svg('moon');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', state.theme === 'dark' ? '#0F2A28' : '#1F4E4A');
   }
 
   // --- Toast 提示 ---
@@ -511,6 +549,8 @@ window.AppStore = (() => {
       syncModeToolbarUi();
       try {
         const res = await window.BusSimulator.tryAutoConnectCloudTdx();
+        tdxLastSyncOk = Boolean(res && res.ok);
+        if (tdxLastSyncOk) tdxLastSyncAtMs = Date.now();
         const active = window.BusSimulator.state.activeDetailRoute;
         if (active && active.tdxType === 'InterCity') {
           await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
@@ -582,6 +622,8 @@ window.AppStore = (() => {
       if (idxRes && idxRes.ok) renderActiveView(true);
       return window.BusSimulator.tryAutoConnectCloudTdx();
     }).then((res) => {
+      tdxLastSyncOk = Boolean(res && res.ok);
+      if (tdxLastSyncOk) tdxLastSyncAtMs = Date.now();
       if (res && res.ok) {
         showToast('已自動連線雲端 TDX 即時動態（無需輸入金鑰）', 3200);
       }
@@ -593,16 +635,40 @@ window.AppStore = (() => {
       renderActiveView(true);
     });
 
-    // 訂閱模擬引擎更新並定時推進（每 500ms 更新一次，平滑移動公車）
+    // 訂閱引擎更新並定時推進（同步更新 2px 進度條）
+    let lastKnownSyncTime = window.BusSimulator.state.tdxConfig.lastSyncTime || '';
     window.BusSimulator.subscribe(() => {
+      const curSyncTime = window.BusSimulator.state.tdxConfig.lastSyncTime || '';
+      if (window.BusSimulator.state.tdxConfig.enabled && curSyncTime && curSyncTime !== lastKnownSyncTime) {
+        lastKnownSyncTime = curSyncTime;
+        tdxLastSyncOk = true;
+        tdxLastSyncAtMs = Date.now();
+      }
       syncModeToolbarUi();
       renderActiveView(false);
       checkAlerts();
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        updateProgressBars();
+      }
+    });
+
     setInterval(() => {
       window.BusSimulator.tick();
+      updateProgressBars();
     }, 500);
+
+    // 註冊輕量 Service Worker（僅限 https 或 localhost，避免 file:// 報錯）
+    if (
+      'serviceWorker' in navigator &&
+      (window.location.protocol === 'https:' ||
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1')
+    ) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
   }
 
   document.addEventListener('DOMContentLoaded', bootstrap);

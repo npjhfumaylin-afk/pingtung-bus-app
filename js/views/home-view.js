@@ -93,9 +93,42 @@ window.HomeView = (() => {
     return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .4-7.98A5.2 5.2 0 0 0 7.4 9.2 4 4 0 0 0 7 18z"/></svg>';
   }
 
-  function loadWeatherCache() {
+  const REAL_GPS_KEY = 'ptbus_real_gps_v1';
+  const GPS_TTL_MS = 24 * 60 * 60 * 1000;
+  const DEFAULT_WEATHER_LOC = { lat: 22.67, lon: 120.49, township: '屏東市', isGps: false };
+  const WEATHER_CACHE_PREFIX = 'ptbus_weather_cache_v1';
+  const WEATHER_TTL_MS = 30 * 60 * 1000;
+
+  function getActiveWeatherLocation() {
     try {
-      const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+      const raw = localStorage.getItem(REAL_GPS_KEY);
+      if (!raw) return DEFAULT_WEATHER_LOC;
+      const parsed = JSON.parse(raw);
+      const lat = Number(parsed?.lat);
+      const lon = Number(parsed?.lon);
+      const updatedAt = Number(parsed?.updatedAt);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(updatedAt)) {
+        return DEFAULT_WEATHER_LOC;
+      }
+      if (Date.now() - updatedAt > GPS_TTL_MS) return DEFAULT_WEATHER_LOC;
+      const township = String(parsed?.township || '').trim() || '屏東市';
+      return { lat, lon, township, isGps: true };
+    } catch {
+      return DEFAULT_WEATHER_LOC;
+    }
+  }
+
+  function getWeatherCacheKey(loc) {
+    return `${WEATHER_CACHE_PREFIX}_${Number(loc.lat).toFixed(2)}_${Number(loc.lon).toFixed(2)}`;
+  }
+
+  function buildOpenMeteoUrl(loc) {
+    return `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(Number(loc.lat).toFixed(4))}&longitude=${encodeURIComponent(Number(loc.lon).toFixed(4))}&current=weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=1`;
+  }
+
+  function loadWeatherCache(loc = getActiveWeatherLocation()) {
+    try {
+      const raw = localStorage.getItem(getWeatherCacheKey(loc));
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.ts !== 'number') return null;
@@ -106,9 +139,9 @@ window.HomeView = (() => {
     }
   }
 
-  function saveWeatherCache(data) {
+  function saveWeatherCache(loc, data) {
     try {
-      localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+      localStorage.setItem(getWeatherCacheKey(loc), JSON.stringify({ ts: Date.now(), data }));
     } catch {
       // ignore storage errors
     }
@@ -116,12 +149,18 @@ window.HomeView = (() => {
 
   let weatherFetching = false;
 
-  function renderWeatherInner(data, failed = false, slow = false) {
+  function renderWeatherInner(data, failed = false, slow = false, loc = getActiveWeatherLocation()) {
+    const gpsPin = loc.isGps && window.Icons ? `${window.Icons.svg('map-pin')} ` : '';
+    const resetBtn = loc.isGps
+      ? `<button type="button" class="recent-clear-link" id="homeWeatherResetBtn" title="切回預設屏東市天氣" style="margin-left:6px;">重設</button>`
+      : '';
+
     if (failed) {
       return `
         <div class="hw-left">
           <span class="hw-icon" aria-hidden="true">${weatherSvg('cloud')}</span>
-          <span class="hw-text">屏東市・暫無法取得天氣</span>
+          <span class="hw-text">${gpsPin}${escapeHtml(loc.township)}・暫無法取得天氣</span>
+          ${resetBtn}
         </div>
         <button type="button" class="loading-retry-btn" id="homeWeatherRetryBtn">重試</button>
       `;
@@ -143,7 +182,8 @@ window.HomeView = (() => {
     return `
       <div class="hw-left">
         <span class="hw-icon" aria-hidden="true">${weatherSvg(meta.icon)}</span>
-        <span class="hw-text">屏東市・${meta.label}</span>
+        <span class="hw-text">${gpsPin}${escapeHtml(loc.township)}・${meta.label}</span>
+        ${resetBtn}
       </div>
       ${
         hasTemps
@@ -153,31 +193,44 @@ window.HomeView = (() => {
     `;
   }
 
-  function bindWeatherRetry(container) {
-    const btn = container?.querySelector('#homeWeatherRetryBtn') || document.getElementById('homeWeatherRetryBtn');
-    if (btn) {
-      btn.addEventListener('click', () => ensureWeatherLoaded(container, true));
+  function bindWeatherActions(container) {
+    const retryBtn = container?.querySelector('#homeWeatherRetryBtn') || document.getElementById('homeWeatherRetryBtn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => ensureWeatherLoaded(container, true));
+    }
+    const resetBtn = container?.querySelector('#homeWeatherResetBtn') || document.getElementById('homeWeatherResetBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        try {
+          localStorage.removeItem(REAL_GPS_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        ensureWeatherLoaded(container, false);
+      });
     }
   }
 
   async function ensureWeatherLoaded(container, force = false) {
     const el = container?.querySelector('#homeWeatherCard') || document.getElementById('homeWeatherCard');
     if (!el) return;
+    const loc = getActiveWeatherLocation();
     if (!force) {
-      const cached = loadWeatherCache();
+      const cached = loadWeatherCache(loc);
       if (cached) {
-        el.innerHTML = renderWeatherInner(cached, false);
+        el.innerHTML = renderWeatherInner(cached, false, false, loc);
+        bindWeatherActions(container);
         return;
       }
     }
     if (weatherFetching) return;
     weatherFetching = true;
-    el.innerHTML = renderWeatherInner(null, false, false);
+    el.innerHTML = renderWeatherInner(null, false, false, loc);
 
     const slowTimer = setTimeout(() => {
       if (weatherFetching) {
         const liveEl = document.getElementById('homeWeatherCard');
-        if (liveEl) liveEl.innerHTML = renderWeatherInner(null, false, true);
+        if (liveEl) liveEl.innerHTML = renderWeatherInner(null, false, true, loc);
       }
     }, 4000);
 
@@ -187,7 +240,7 @@ window.HomeView = (() => {
     }, 13000);
 
     try {
-      const res = await fetch(OPEN_METEO_URL, { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
+      const res = await fetch(buildOpenMeteoUrl(loc), { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       const code = json?.current?.weather_code;
@@ -197,14 +250,17 @@ window.HomeView = (() => {
         throw new Error('缺少溫度欄位');
       }
       const data = { code: Number(code), max: Number(max), min: Number(min) };
-      saveWeatherCache(data);
+      saveWeatherCache(loc, data);
       const liveEl = document.getElementById('homeWeatherCard');
-      if (liveEl) liveEl.innerHTML = renderWeatherInner(data, false);
+      if (liveEl) {
+        liveEl.innerHTML = renderWeatherInner(data, false, false, loc);
+        bindWeatherActions(container);
+      }
     } catch {
       const liveEl = document.getElementById('homeWeatherCard');
       if (liveEl) {
-        liveEl.innerHTML = renderWeatherInner(null, true);
-        bindWeatherRetry(container);
+        liveEl.innerHTML = renderWeatherInner(null, true, false, loc);
+        bindWeatherActions(container);
       }
     } finally {
       clearTimeout(slowTimer);
@@ -271,6 +327,7 @@ window.HomeView = (() => {
           <div class="sim-controls-right">
             <button id="homeRefreshBtn" class="sim-btn home-refresh-btn" title="立即重新抓取即時動態" aria-label="重新整理">↻</button>
           </div>
+          <div class="tdx-progress-track" id="homeProgressTrack" aria-hidden="true"><div class="tdx-progress-fill" id="homeProgressFill"></div></div>
         </div>
 
         <div class="home-weather-card" id="homeWeatherCard" aria-live="polite">
@@ -495,15 +552,21 @@ window.HomeView = (() => {
   function bindHeaderSearch() {
     if (searchBound) return;
     const input = document.getElementById('homeQuickSearchInput');
+    const clearBtn = document.getElementById('homeQuickSearchClearBtn');
     const dropdown = document.getElementById('homeQuickSearchList');
     if (!input || !dropdown) return;
     searchBound = true;
+
+    const syncClearBtn = () => {
+      if (clearBtn) clearBtn.style.display = input.value ? 'inline-flex' : 'none';
+    };
 
     const closeDropdown = () => {
       dropdown.style.display = 'none';
     };
 
     const renderList = () => {
+      syncClearBtn();
       const html = buildSearchResultsHtml(input.value);
       if (!html) {
         dropdown.innerHTML = '';
@@ -516,6 +579,16 @@ window.HomeView = (() => {
 
     input.addEventListener('focus', renderList);
     input.addEventListener('input', renderList);
+
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        dropdown.innerHTML = '';
+        closeDropdown();
+        syncClearBtn();
+        input.focus();
+      });
+    }
 
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {

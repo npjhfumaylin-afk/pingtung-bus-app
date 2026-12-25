@@ -53,6 +53,23 @@ window.RouteView = (() => {
       { id: 'tourist', label: '觀光好行' }
     ];
 
+    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+    const skelRouteCardsHtml = isSyncing
+      ? `<div class="skel-stack" aria-hidden="true">${[0, 1, 2]
+          .map(
+            () => `
+          <div class="skel-card row">
+            <span class="skel-block skel-badge"></span>
+            <div class="skel-col">
+              <span class="skel-block skel-line lg skel-w-70"></span>
+              <span class="skel-block skel-line sm skel-w-50"></span>
+            </div>
+            <span class="skel-block skel-star"></span>
+          </div>`
+          )
+          .join('')}</div>`
+      : '';
+
     container.innerHTML = `
       <div class="section-stack">
         <div class="landmark-banner banner-dapeng">
@@ -63,8 +80,8 @@ window.RouteView = (() => {
           <div class="card-title-row">
             <h2>${window.Icons.svg('bus')} 屏東公車路線查詢</h2>
             ${
-              !window.BusSimulator.state.tdxConfig.enabled
-                ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
+              isSyncing
+                ? `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
                 : ''
             }
           </div>
@@ -93,6 +110,7 @@ window.RouteView = (() => {
         </div>
 
         <div class="route-cards-list" id="routeCardsList">
+          ${skelRouteCardsHtml}
           ${
             filtered.length === 0
               ? `<div class="empty-state">

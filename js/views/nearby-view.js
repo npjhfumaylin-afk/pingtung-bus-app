@@ -146,6 +146,22 @@ window.NearbyView = (() => {
     return Array.from(byStopName.values()).sort((a, b) => a.distance - b.distance);
   }
 
+  function renderNearbySkeletonHtml() {
+    return `<div class="skel-stack" aria-hidden="true">${[0, 1, 2]
+      .map(
+        () => `
+      <div class="skel-card">
+        <div class="skel-row-between">
+          <span class="skel-block skel-line lg skel-w-50"></span>
+          <span class="skel-block skel-pill"></span>
+        </div>
+        <span class="skel-block skel-line sm skel-w-85"></span>
+        <span class="skel-block skel-line sm skel-w-70"></span>
+      </div>`
+      )
+      .join('')}</div>`;
+  }
+
   async function fetchRemoteNearbyIfNeeded(container) {
     if (window.location.protocol === 'file:') return;
     const key = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
@@ -162,14 +178,14 @@ window.NearbyView = (() => {
     localState.remoteKey = key;
     const statusSlot = container.querySelector('#nearbyLoadingNote');
     if (statusSlot) {
-      statusSlot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>`;
+      statusSlot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>${renderNearbySkeletonHtml()}`;
     }
     const slowTimer = setTimeout(() => {
       if (localState.remoteLoading && localState.remoteKey === key) {
         localState.remoteSlow = true;
         const slot = container.querySelector('#nearbyLoadingNote');
         if (slot) {
-          slot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>連線較慢，請再稍等一下…</span>`;
+          slot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>連線較慢，請再稍等一下…</span>${renderNearbySkeletonHtml()}`;
         }
       }
     }, 4000);
@@ -259,7 +275,7 @@ window.NearbyView = (() => {
           </div>
         </div>
 
-        <div id="nearbyLoadingNote" class="inline-loading-row"></div>
+        <div id="nearbyLoadingNote" class="inline-loading-row" style="flex-direction:column;align-items:stretch;"></div>
         <div id="nearbyStopsList" class="nearby-stops-list">
           ${renderNearbyListHtml(nearby)}
         </div>
@@ -370,7 +386,7 @@ window.NearbyView = (() => {
         gpsBtn.textContent = '定位中...';
         const slot = container.querySelector('#nearbyLoadingNote');
         if (slot) {
-          slot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>`;
+          slot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>定位與站牌載入中，請稍等…</span>${renderNearbySkeletonHtml()}`;
         }
         navigator.geolocation.getCurrentPosition(
           (pos) => {

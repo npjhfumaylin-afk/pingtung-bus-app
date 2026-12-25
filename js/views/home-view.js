@@ -11,17 +11,17 @@ window.HomeView = (() => {
   const BANNER_NIGHT_KEY = 'bannerIndexNight';
   const BANNERS = [
     // 白天組（0–4）
-    { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng', mode: 'day' },
-    { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory', mode: 'day' },
-    { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun', mode: 'day' },
-    { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu', mode: 'day' },
-    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi', mode: 'day' },
+    { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng', mode: 'day', pos: '50% 55%' },
+    { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory', mode: 'day', pos: '50% 55%' },
+    { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun', mode: 'day', pos: '50% 42%' },
+    { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu', mode: 'day', pos: '50% 50%' },
+    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi', mode: 'day', pos: '50% 35%' },
     // 夜間組（5–9）
-    { src: 'assets/banners/donggang-boat.jpg', label: '屏東・東港燒王船', cls: 'banner-donggang', mode: 'night' },
-    { src: 'assets/banners/nmmba-tunnel.jpg', label: '屏東・海生館海底隧道', cls: 'banner-nmmba', mode: 'night' },
-    { src: 'assets/banners/gaoshi-shrine.jpg', label: '屏東・高士神社', cls: 'banner-gaoshi', mode: 'night' },
-    { src: 'assets/banners/victory-night.jpg', label: '屏東・勝利星村（夜景）', cls: 'banner-victory-night', mode: 'night' },
-    { src: 'assets/banners/kenting-forest-cave.jpg', label: '屏東・墾丁國家公園森林遊樂區', cls: 'banner-kenting-cave', mode: 'night' }
+    { src: 'assets/banners/donggang-boat.jpg', label: '屏東・東港燒王船', cls: 'banner-donggang', mode: 'night', pos: '50% 35%' },
+    { src: 'assets/banners/nmmba-tunnel.jpg', label: '屏東・海生館海底隧道', cls: 'banner-nmmba', mode: 'night', pos: '50% 50%' },
+    { src: 'assets/banners/gaoshi-shrine.jpg', label: '屏東・高士神社', cls: 'banner-gaoshi', mode: 'night', pos: '50% 85%' },
+    { src: 'assets/banners/victory-night.jpg', label: '屏東・勝利星村（夜景）', cls: 'banner-victory-night', mode: 'night', pos: '50% 62%' },
+    { src: 'assets/banners/kenting-forest-cave.jpg', label: '屏東・墾丁國家公園森林遊樂區', cls: 'banner-kenting-cave', mode: 'night', pos: '50% 52%' }
   ];
 
   function getCurrentThemeMode() {
@@ -128,10 +128,14 @@ window.HomeView = (() => {
     }
     if (!data) {
       return `
-        <div class="hw-left">
-          <span class="hw-icon" aria-hidden="true">${weatherSvg('cloud')}</span>
-          <span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${slow ? '連線較慢，請再稍等一下…' : '天氣載入中，請稍等…'}</span>
+        <div class="skel-weather-row">
+          <div class="skel-weather-left">
+            <span class="skel-block skel-circle" aria-hidden="true"></span>
+            <span class="skel-block skel-line skel-w-60" aria-hidden="true"></span>
+          </div>
+          <span class="skel-block skel-pill" aria-hidden="true"></span>
         </div>
+        <span class="inline-loading-note" role="status" style="margin-top:4px;font-size:11px;">${slow ? '連線較慢，請再稍等一下…' : '天氣載入中，請稍等…'}</span>
       `;
     }
     const meta = mapWmoWeather(data.code);
@@ -250,6 +254,7 @@ window.HomeView = (() => {
             class="home-banner-img"
             src="${activeBanner.src}"
             alt="${activeBanner.label}"
+            style="object-position: ${activeBanner.pos || '50% 50%'};"
             loading="eager"
             onerror="this.style.display='none'"
           />
@@ -378,6 +383,7 @@ window.HomeView = (() => {
         bannerImg.style.display = 'block';
         bannerImg.src = next.src;
         bannerImg.alt = next.label;
+        bannerImg.style.objectPosition = next.pos || '50% 50%';
         bannerPill.textContent = next.label;
         requestAnimationFrame(() => {
           bannerImg.classList.remove('is-fading');

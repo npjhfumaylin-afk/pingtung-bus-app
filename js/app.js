@@ -624,6 +624,7 @@ window.AppStore = (() => {
     openTimetableModal,
     getEtaBadgeClass,
     showToast,
+    isTdxSyncing: () => tdxSyncing,
     refreshTdx: () => document.getElementById('btnRefreshTdx')?.click()
   };
 })();

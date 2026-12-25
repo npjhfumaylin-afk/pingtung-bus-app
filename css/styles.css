@@ -3050,3 +3050,215 @@ body {
 [data-theme="dark"] .home-banner[data-banner-mode="night"] .home-banner-img {
   filter: brightness(0.92) saturate(0.96);
 }
+
+
+/* =========================================================
+   橫幅底部暗角遮罩 ＋ 單張照片焦點對齊（object-position）
+   ========================================================= */
+
+.landmark-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(20, 32, 29, 0.42) 0%,
+    rgba(20, 32, 29, 0.12) 38%,
+    rgba(20, 32, 29, 0) 68%
+  );
+}
+
+[data-theme="dark"] .landmark-banner::after {
+  background: linear-gradient(
+    to top,
+    rgba(10, 16, 15, 0.56) 0%,
+    rgba(10, 16, 15, 0.18) 42%,
+    rgba(10, 16, 15, 0) 72%
+  );
+}
+
+.landmark-pill {
+  z-index: 2;
+}
+
+.banner-nav-btn {
+  z-index: 3;
+}
+
+.landmark-banner img[src*="dapeng.jpg"] { object-position: 50% 55%; }
+.landmark-banner img[src*="victory.jpg"] { object-position: 50% 55%; }
+.landmark-banner img[src*="hengchun.jpg"] { object-position: 50% 42%; }
+.landmark-banner img[src*="dawu.jpg"] { object-position: 50% 50%; }
+.landmark-banner img[src*="eluanbi.jpg"] { object-position: 50% 35%; }
+.landmark-banner img[src*="donggang-boat.jpg"] { object-position: 50% 35%; }
+.landmark-banner img[src*="nmmba-tunnel.jpg"] { object-position: 50% 50%; }
+.landmark-banner img[src*="gaoshi-shrine.jpg"] { object-position: 50% 85%; }
+.landmark-banner img[src*="victory-night.jpg"] { object-position: 50% 62%; }
+.landmark-banner img[src*="kenting-forest-cave.jpg"] { object-position: 50% 52%; }
+
+/* =========================================================
+   共用骨架屏 Skeleton Shimmer（適配暖陽紙感 / 大武山夜色）
+   ========================================================= */
+
+:root {
+  --skel-base: #EFE9DF;
+  --skel-shine: #FAF6F0;
+  --skel-card-bg: #FFFDF9;
+  --skel-border: #E8E0D4;
+}
+
+[data-theme="dark"] {
+  --skel-base: #1D2825;
+  --skel-shine: #2A3A35;
+  --skel-card-bg: #1B2522;
+  --skel-border: #2B3B36;
+}
+
+.skel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--skel-card-bg);
+  border: 1px solid var(--skel-border);
+}
+
+.skel-card.row {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.skel-card.compact {
+  padding: 11px 12px;
+  gap: 7px;
+  border-radius: 14px;
+}
+
+.skel-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.skel-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.skel-block {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(
+    110deg,
+    var(--skel-base) 25%,
+    var(--skel-shine) 50%,
+    var(--skel-base) 75%
+  );
+  background-size: 220% 100%;
+  animation: ptSkelShimmer 1.65s ease-in-out infinite;
+}
+
+.skel-circle {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.skel-badge {
+  width: 50px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.skel-star {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.skel-line {
+  height: 12px;
+}
+
+.skel-line.lg {
+  height: 15px;
+}
+
+.skel-line.sm {
+  height: 10px;
+}
+
+.skel-price {
+  width: 56px;
+  height: 20px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.skel-pill {
+  width: 72px;
+  height: 20px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.skel-weather-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.skel-weather-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.skel-w-50 { width: 50%; }
+.skel-w-60 { width: 60%; }
+.skel-w-70 { width: 70%; }
+.skel-w-85 { width: 85%; }
+.skel-w-40 { width: 40%; }
+.skel-w-30 { width: 30%; }
+
+.skel-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+
+@keyframes ptSkelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel-block {
+    animation: none;
+    background: var(--skel-base);
+  }
+}

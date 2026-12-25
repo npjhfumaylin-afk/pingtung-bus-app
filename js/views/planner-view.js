@@ -128,6 +128,22 @@ window.PlannerView = (() => {
     return itemsHtml + footerHtml;
   }
 
+  function renderPlannerSkeletonHtml() {
+    return `<div class="skel-stack" aria-hidden="true">${[0, 1]
+      .map(
+        () => `
+      <div class="skel-card row">
+        <span class="skel-block skel-badge"></span>
+        <div class="skel-col">
+          <span class="skel-block skel-line lg skel-w-70"></span>
+          <span class="skel-block skel-line sm skel-w-50"></span>
+        </div>
+        <span class="skel-block skel-price"></span>
+      </div>`
+      )
+      .join('')}</div>`;
+  }
+
   function fetchOfficialFaresForPlan(container, plan) {
     const slot = container.querySelector('#plannerLoadingNote');
     if (!window.RoutePlanner.fetchOfficialFare) {
@@ -155,13 +171,13 @@ window.PlannerView = (() => {
 
     let finished = false;
     if (slot) {
-      slot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>路線與票價計算中，請稍等…</span>`;
+      slot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>路線與票價計算中，請稍等…</span>${renderPlannerSkeletonHtml()}`;
     }
     const slowTimer = setTimeout(() => {
       if (!finished) {
         const curSlot = container.querySelector('#plannerLoadingNote');
         if (curSlot) {
-          curSlot.innerHTML = `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>連線較慢，請再稍等一下…</span>`;
+          curSlot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>連線較慢，請再稍等一下…</span>${renderPlannerSkeletonHtml()}`;
         }
       }
     }, 4000);
@@ -236,7 +252,7 @@ window.PlannerView = (() => {
           </div>
         </div>
 
-        <div id="plannerLoadingNote" class="inline-loading-row"></div>
+        <div id="plannerLoadingNote" class="inline-loading-row" style="flex-direction:column;align-items:stretch;"></div>
         <div id="plannerResultsArea" class="section-stack">
           ${renderResultsHtml(plan)}
         </div>

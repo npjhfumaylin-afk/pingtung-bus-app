@@ -47,8 +47,24 @@ window.CrowdingLabView = (() => {
   function renderBusCardsHtml(visibleBuses) {
     if (visibleBuses.length === 0) {
       const q = (localState.busFilterQuery || '').trim();
-      if (!q && !window.BusSimulator.state.tdxConfig.enabled) {
-        return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;"><span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
+      const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+      if (!q && isSyncing) {
+        return `
+          <div style="grid-column:1/-1;">
+            <div class="inline-loading-note" role="status" style="margin-bottom:8px;"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</div>
+            <div class="skel-grid-2" aria-hidden="true">
+              <div class="skel-card compact">
+                <div class="skel-row-between"><span class="skel-block skel-line skel-w-40"></span><span class="skel-block skel-line sm skel-w-30"></span></div>
+                <span class="skel-block skel-line sm skel-w-60"></span>
+                <span class="skel-block skel-line sm skel-w-50"></span>
+              </div>
+              <div class="skel-card compact">
+                <div class="skel-row-between"><span class="skel-block skel-line skel-w-40"></span><span class="skel-block skel-line sm skel-w-30"></span></div>
+                <span class="skel-block skel-line sm skel-w-60"></span>
+                <span class="skel-block skel-line sm skel-w-50"></span>
+              </div>
+            </div>
+          </div>`;
       }
       return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前尚無線上營運車輛'}</div>`;
     }

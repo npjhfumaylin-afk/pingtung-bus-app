@@ -6,11 +6,74 @@
 window.CrowdingLabView = (() => {
   const { routes } = window.PINGTUNG_DATA;
 
+  const DEFAULT_VISIBLE_BUSES = 30;
+
   const localState = {
     subTab: 'crowd', // 'crowd' | 'esp32'
     selectedBusId: '509_EAL-0958',
-    noteInput: ''
+    noteInput: '',
+    busFilterQuery: '',
+    showAllBuses: false
   };
+
+  function getFilteredSortedBuses(buses) {
+    const q = (localState.busFilterQuery || '').trim().toLowerCase();
+    const list = (buses || []).filter((b) => {
+      if (!q) return true;
+      return (
+        String(b.routeNumber || '').toLowerCase().includes(q) ||
+        String(b.plate || '').toLowerCase().includes(q)
+      );
+    });
+
+    const sourceRank = (b) => (b.crowdingSource === 'crowd' || b.crowdingSource === 'esp32' ? 0 : 1);
+    const levelRank = (b) => {
+      const lv = window.BusSimulator.getCrowdingInfo(b.occupancy).level;
+      return lv === 'crowded' ? 0 : lv === 'moderate' ? 1 : 2;
+    };
+
+    return list.sort((a, b) => {
+      const sr = sourceRank(a) - sourceRank(b);
+      if (sr !== 0) return sr;
+      const lr = levelRank(a) - levelRank(b);
+      if (lr !== 0) return lr;
+      const rc = String(a.routeNumber || '').localeCompare(String(b.routeNumber || ''), 'zh-Hant', { numeric: true });
+      if (rc !== 0) return rc;
+      return String(a.plate || '').localeCompare(String(b.plate || ''));
+    });
+  }
+
+  function renderBusCardsHtml(visibleBuses) {
+    if (visibleBuses.length === 0) {
+      const q = (localState.busFilterQuery || '').trim();
+      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前尚無線上營運車輛'}</div>`;
+    }
+    return visibleBuses
+      .map((b) => {
+        const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+        const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
+        return `
+          <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
+            <div class="bms-top">
+              <span class="bms-route">${b.routeNumber} 路</span>
+              <span class="bms-plate">${b.plate}</span>
+            </div>
+            <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
+            <div class="bms-src">${src}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderShowMoreHtml(totalFiltered) {
+    if (totalFiltered <= DEFAULT_VISIBLE_BUSES) return '';
+    if (!localState.showAllBuses) {
+      const remaining = totalFiltered - DEFAULT_VISIBLE_BUSES;
+      return `<button type="button" id="crowdShowMoreBtn" class="chip-btn" style="width:100%;margin-top:10px;padding:10px 12px;font-weight:600;justify-content:center;">顯示更多（剩餘 ${remaining} 台）</button>`;
+    }
+    return `<button type="button" id="crowdShowMoreBtn" class="chip-btn" style="width:100%;margin-top:10px;padding:8px 12px;justify-content:center;">收合列表（僅顯示前 ${DEFAULT_VISIBLE_BUSES} 台）</button>`;
+  }
 
   function render(container) {
     container.innerHTML = `
@@ -44,6 +107,8 @@ window.CrowdingLabView = (() => {
 
   function renderCrowdReportTabHtml() {
     const buses = window.BusSimulator.state.buses;
+    const filteredBuses = getFilteredSortedBuses(buses);
+    const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
     const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
     const reports = window.BusSimulator.state.crowdReports;
 
@@ -98,25 +163,16 @@ window.CrowdingLabView = (() => {
         <div class="panel-card">
           <div class="panel-header">
             <h3>🚍 全線車輛即時擁擠度一覽</h3>
-            <span class="count-badge">${buses.length} 台</span>
+            <span class="count-badge" id="crowdBusCountBadge">${filteredBuses.length} 台</span>
+          </div>
+          <div class="form-row" style="margin-bottom:10px;">
+            <input id="crowdBusSearch" class="text-input plain" type="search" placeholder="搜尋路線編號或車牌（例如 8238、KKB）" value="${escapeHtml(localState.busFilterQuery)}" />
           </div>
           <div class="bus-status-grid" id="allBusCrowdGrid">
-            ${buses
-              .map((b) => {
-                const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
-                const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
-                return `
-                  <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
-                    <div class="bms-top">
-                      <span class="bms-route">${b.routeNumber} 路</span>
-                      <span class="bms-plate">${b.plate}</span>
-                    </div>
-                    <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
-                    <div class="bms-src">${src}</div>
-                  </div>
-                `;
-              })
-              .join('')}
+            ${renderBusCardsHtml(visibleBuses)}
+          </div>
+          <div id="crowdShowMoreWrap">
+            ${renderShowMoreHtml(filteredBuses.length)}
           </div>
         </div>
 
@@ -346,6 +402,25 @@ window.CrowdingLabView = (() => {
         });
       });
 
+      const searchInput = container.querySelector('#crowdBusSearch');
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          localState.busFilterQuery = e.target.value;
+          localState.showAllBuses = false;
+          updateLive(container);
+        });
+      }
+
+      const showMoreWrap = container.querySelector('#crowdShowMoreWrap');
+      if (showMoreWrap) {
+        showMoreWrap.addEventListener('click', (e) => {
+          if (e.target.closest('#crowdShowMoreBtn')) {
+            localState.showAllBuses = !localState.showAllBuses;
+            updateLive(container);
+          }
+        });
+      }
+
       container.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
         card.addEventListener('click', () => {
           window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
@@ -425,28 +500,22 @@ window.CrowdingLabView = (() => {
   function updateLive(container) {
     if (localState.subTab !== 'crowd') return;
     const grid = container.querySelector('#allBusCrowdGrid');
+    const badge = container.querySelector('#crowdBusCountBadge');
+    const showMoreWrap = container.querySelector('#crowdShowMoreWrap');
+    const filteredBuses = getFilteredSortedBuses(window.BusSimulator.state.buses);
+    const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
+
+    if (badge) badge.textContent = `${filteredBuses.length} 台`;
     if (grid) {
-      grid.innerHTML = window.BusSimulator.state.buses
-        .map((b) => {
-          const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
-          const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
-          return `
-            <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
-              <div class="bms-top">
-                <span class="bms-route">${b.routeNumber} 路</span>
-                <span class="bms-plate">${b.plate}</span>
-              </div>
-              <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
-              <div class="bms-src">${src}</div>
-            </div>
-          `;
-        })
-        .join('');
+      grid.innerHTML = renderBusCardsHtml(visibleBuses);
       grid.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
         card.addEventListener('click', () => {
           window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
         });
       });
+    }
+    if (showMoreWrap) {
+      showMoreWrap.innerHTML = renderShowMoreHtml(filteredBuses.length);
     }
   }
 

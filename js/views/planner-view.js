@@ -20,11 +20,31 @@ window.PlannerView = (() => {
     { label: '屏東總圖 ➔ 三地門', from: 'PT_LIBRARY', to: 'SANDIMEN_TOWN' }
   ];
 
-  function render(container) {
-    const stopOptions = Object.values(stops)
-      .sort((a, b) => a.area.localeCompare(b.area, 'zh-TW'))
-      .map((s) => `<option value="${s.id}">[${s.area}] ${s.name}</option>`)
+  function getDeduplicatedStopOptionsHtml() {
+    const normFn = window.RoutePlanner.normalizeStopName || ((s) => String(s || '').trim());
+    const byNorm = new Map();
+    Object.values(stops).forEach((s) => {
+      if (!s || !s.name) return;
+      const key = normFn(s.name);
+      if (!key) return;
+      const existing = byNorm.get(key);
+      // 優先保留非 IDX_ 的原生站點（含真實鄉鎮區域名稱）
+      if (!existing || (String(existing.id).startsWith('IDX_') && !String(s.id).startsWith('IDX_'))) {
+        byNorm.set(key, s);
+      }
+    });
+    return Array.from(byNorm.values())
+      .sort((a, b) => {
+        const areaCmp = String(a.area || '').localeCompare(String(b.area || ''), 'zh-TW');
+        if (areaCmp !== 0) return areaCmp;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'zh-TW');
+      })
+      .map((s) => `<option value="${s.id}">[${s.area || '屏東縣'}] ${s.name}</option>`)
       .join('');
+  }
+
+  function render(container) {
+    const stopOptions = getDeduplicatedStopOptionsHtml();
 
     const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
 
@@ -243,7 +263,7 @@ window.PlannerView = (() => {
   function bindItineraryClicks(container) {
     container.querySelectorAll('.itinerary-card[data-jump-route]').forEach((card) => {
       card.addEventListener('click', () => {
-        window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
+        window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir, 'planner');
       });
     });
   }

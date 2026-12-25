@@ -3,7 +3,7 @@
  * 絕對不快取任何即時 API、天氣與地圖圖磚；HTML/CSS/JS 採 Network-First
  */
 
-const SHELL_CACHE = 'ptbus-shell-v1';
+const SHELL_CACHE = 'ptbus-shell-v2';
 
 const NETWORK_ONLY_HOSTS = [
   'ebus.pthg.gov.tw',

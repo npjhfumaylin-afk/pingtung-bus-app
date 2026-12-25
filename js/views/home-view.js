@@ -59,11 +59,6 @@ window.HomeView = (() => {
   let bannerIdx = loadBannerIndexForMode(getCurrentThemeMode());
   let lastRenderedThemeMode = getCurrentThemeMode();
 
-  const WEATHER_CACHE_KEY = 'ptbus_weather_cache_v1';
-  const WEATHER_TTL_MS = 30 * 60 * 1000;
-  const OPEN_METEO_URL =
-    'https://api.open-meteo.com/v1/forecast?latitude=22.67&longitude=120.49&current=weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=1';
-
   function mapWmoWeather(code) {
     const c = Number(code);
     if (c === 0) return { label: '晴朗', icon: 'sun' };

@@ -46,8 +46,10 @@ const cachedEbusLive = new Map();
 const cachedRouteStops = new Map();
 const cachedRouteShapes = new Map();
 const cachedRouteSchedules = new Map();
+const cachedRouteFares = new Map();
 const cachedRouteLive = new Map();
 const cachedNearby = new Map();
+const FARE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -792,6 +794,206 @@ export default {
       } catch (err) {
         return jsonResponse({ ok: false, configured: true, error: err.message, schedules: [] }, 502);
       }
+    }
+
+    // 3d-fare. 按需取得路線官方真實票價（TDX RouteFare 優先，24 小時快取，失敗時 fallback 嘗試 ebus）
+    if (url.pathname === '/api/tdx/fare' && request.method === 'GET') {
+      const routeName = String(url.searchParams.get('route') || '').trim();
+      const type = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
+      const dirParam = url.searchParams.get('dir'); // 'outbound' | 'inbound' | '0' | '1' | null
+      const fromParam = String(url.searchParams.get('from') || '').trim();
+      const toParam = String(url.searchParams.get('to') || '').trim();
+      if (!routeName) {
+        return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
+      }
+
+      const normName = (s) =>
+        String(s || '')
+          .replace(/[（(][^）)]*[）)]/g, '')
+          .replace(/預約站/g, '')
+          .replace(/\s+/g, '')
+          .trim();
+
+      const fromNorm = normName(fromParam);
+      const toNorm = normName(toParam);
+      const cacheKey = `${type}:${routeName}`;
+      const now = Date.now();
+
+      const extractFullHalf = (faresArr) => {
+        const list = toArray(faresArr);
+        if (list.length === 0) return null;
+        let full = null;
+        let half = null;
+        for (const f of list) {
+          const price = Number(f?.Price);
+          if (!Number.isFinite(price) || price <= 0) continue;
+          const tt = Number(f?.TicketType);
+          const fc = Number(f?.FareClass);
+          const fName = String(f?.FareName || '');
+          // 單程現金/一般全票
+          if (
+            full === null &&
+            ((tt === 1 && (fc === 1 || !fc)) || fName.includes('全票'))
+          ) {
+            full = price;
+          }
+          // 優待/半票/孩童/敬老
+          if (
+            half === null &&
+            (fc === 3 || fc === 4 || fc === 5 || fName.includes('半票') || fName.includes('優待') || fName.includes('孩童'))
+          ) {
+            half = price;
+          }
+        }
+        if (full === null) {
+          const prices = list.map((f) => Number(f?.Price)).filter((p) => Number.isFinite(p) && p > 0);
+          if (prices.length === 0) return null;
+          full = Math.max(...prices);
+        }
+        if (half === null) half = Math.round(full / 2);
+        return { full, half };
+      };
+
+      const matchFareFromRecords = (records) => {
+        const list = toArray(records);
+        for (const rec of list) {
+          // 1. OD Fares（起訖點精準票價，公路客運主要使用）
+          const odFares = toArray(rec?.ODFares);
+          if (odFares.length > 0 && fromNorm && toNorm) {
+            for (const od of odFares) {
+              const oName = normName(od?.OriginStop?.StopName);
+              const dName = normName(od?.DestinationStop?.StopName);
+              if (
+                (oName === fromNorm && dName === toNorm) ||
+                (oName === toNorm && dName === fromNorm)
+              ) {
+                const fh = extractFullHalf(od?.Fares);
+                if (fh) {
+                  return { found: true, ...fh, fareType: 'od', note: '官方 TDX 起訖點票價' };
+                }
+              }
+            }
+          }
+
+          // 2. Stage Fares（分段/區間票價，部分公路客運使用）
+          const stageFares = toArray(rec?.StageFares);
+          if (stageFares.length > 0 && fromNorm && toNorm) {
+            for (const st of stageFares) {
+              const oName = normName(st?.OriginStage?.StopName);
+              const dName = normName(st?.DestinationStage?.StopName);
+              if (
+                (oName === fromNorm && dName === toNorm) ||
+                (oName === toNorm && dName === fromNorm)
+              ) {
+                const fh = extractFullHalf(st?.Fares);
+                if (fh) {
+                  return { found: true, ...fh, fareType: 'stage', note: '官方 TDX 區間票價' };
+                }
+              }
+            }
+          }
+
+          // 3. Section Fares（市區公車一段票）
+          const secFares = toArray(rec?.SectionFares);
+          if (secFares.length > 0) {
+            const fh = extractFullHalf(secFares[0]?.Fares || secFares);
+            if (fh) {
+              return { found: true, ...fh, fareType: 'segment', note: '官方 TDX 一段票價（支援 TPass）' };
+            }
+          }
+        }
+        return null;
+      };
+
+      const hit = cachedRouteFares.get(cacheKey);
+      let fareRecords = hit && now < hit.expMs ? hit.records : null;
+      let source = hit && now < hit.expMs ? hit.source : 'tdx';
+      let cached = Boolean(fareRecords);
+
+      if (!fareRecords) {
+        const clientId = env.TDX_CLIENT_ID;
+        const clientSecret = env.TDX_CLIENT_SECRET;
+        if (clientId && clientSecret) {
+          try {
+            const token = await getTdxToken(clientId, clientSecret);
+            const escaped = routeName.replace(/'/g, "''");
+            const filter = encodeURIComponent(`RouteName/Zh_tw eq '${escaped}'`);
+            const endpoint =
+              type === 'InterCity'
+                ? `https://tdx.transportdata.tw/api/basic/v2/Bus/RouteFare/InterCity?$filter=${filter}&$format=JSON`
+                : `https://tdx.transportdata.tw/api/basic/v2/Bus/RouteFare/City/PingtungCounty?$filter=${filter}&$format=JSON`;
+            const data = await fetchTdx(endpoint, token);
+            fareRecords = toArray(data);
+            if (fareRecords.length > 0) {
+              cachedRouteFares.set(cacheKey, { records: fareRecords, source: 'tdx', expMs: now + FARE_CACHE_TTL_MS });
+            }
+          } catch {
+            fareRecords = [];
+          }
+        } else {
+          fareRecords = [];
+        }
+      }
+
+      let matched = matchFareFromRecords(fareRecords);
+
+      // 若 TDX 查無此起訖站票價，嘗試向 ebus.pthg.gov.tw 查詢備援
+      if (!matched && fromNorm && toNorm) {
+        try {
+          const ebusId = await getEbusRouteId(routeName);
+          if (ebusId) {
+            const eRes = await fetch(`${EBUS_BASE}/api/route/${ebusId}/fare`, { headers: EBUS_HEADERS });
+            if (eRes.ok) {
+              const eData = await eRes.json();
+              const eList = toArray(eData);
+              for (const row of eList) {
+                const oName = normName(row?.StartStopName || row?.OriginStopName || row?.from || row?.Start);
+                const dName = normName(row?.EndStopName || row?.DestinationStopName || row?.to || row?.End);
+                if (
+                  (oName === fromNorm && dName === toNorm) ||
+                  (oName === toNorm && dName === fromNorm)
+                ) {
+                  const full = Number(row?.FullFare ?? row?.Fare ?? row?.AdultFare ?? row?.Price);
+                  const half = Number(row?.HalfFare ?? row?.DiscountFare ?? row?.ChildFare);
+                  if (Number.isFinite(full) && full > 0) {
+                    matched = {
+                      found: true,
+                      full,
+                      half: Number.isFinite(half) && half > 0 ? half : Math.round(full / 2),
+                      fareType: 'od',
+                      note: '官方屏東公車網票價'
+                    };
+                    source = 'ebus';
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // ignore ebus fare fallback errors
+        }
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          route: routeName,
+          type,
+          dir: dirParam || '',
+          from: fromParam,
+          to: toParam,
+          found: Boolean(matched),
+          full: matched ? matched.full : null,
+          half: matched ? matched.half : null,
+          fareType: matched ? matched.fareType : null,
+          note: matched ? matched.note : '',
+          source,
+          cached
+        },
+        200,
+        { 'Cache-Control': 'public, max-age=3600, s-maxage=86400' }
+      );
     }
 
     // 3d. 屏東縣官方動態網 ebus.pthg.gov.tw 即時代理（含 18 秒快取；失敗時自動 fallback 回 TDX）

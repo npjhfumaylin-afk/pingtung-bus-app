@@ -6,21 +6,183 @@
 window.RoutePlanner = (() => {
   const { stops, routes } = window.PINGTUNG_DATA;
 
-  // 計算特定路線上兩站之間的票價
-  function calculateFare(route, fromIdx, toIdx) {
-    const hopCount = Math.max(1, toIdx - fromIdx);
+  // 屏東縣 33 鄉鎮市行政區中心座標（供站牌缺少鄉鎮欄位時自動推斷）
+  const PT_TOWNSHIPS = [
+    { name: '屏東市', lat: 22.6693, lng: 120.4862, kw: ['屏東轉運', '屏東車站', '屏東公園', '屏大', '屏東總圖', '勝利星村', '榮民', '民生路', '自由路', '復興路', '建國路', '廣東路', '崇蘭', '海豐', '歸來', '公館', '瑞光', '千禧'] },
+    { name: '潮州鎮', lat: 22.5504, lng: 120.5426, kw: ['潮州', '光春', '泗林', '八大森林', '潮中'] },
+    { name: '東港鎮', lat: 22.4648, lng: 120.4534, kw: ['東港', '大鵬灣', '東琉', '華僑市場', '輔英'] },
+    { name: '恆春鎮', lat: 22.0040, lng: 120.7438, kw: ['恆春', '墾丁', '小灣', '南灣', '鵝鑾鼻', '船帆石', '貓鼻頭', '後壁湖', '龍磐', '大灣', '社頂'] },
+    { name: '內埔鄉', lat: 22.6119, lng: 120.5670, kw: ['內埔', '東寧', '屏科大', '科大', '老埤', '龍泉', '美和', '豐田', '黎明', '水門國小', '隘寮', '建興', '和興', '竹圍', '中林', '繁昌', '榮民之家'] },
+    { name: '萬丹鄉', lat: 22.5892, lng: 120.4910, kw: ['萬丹', '社皮', '興化', '新庄', '香社', '廣安', '萬惠', '竹林'] },
+    { name: '長治鄉', lat: 22.6778, lng: 120.5269, kw: ['長治', '繁華', '德協', '香揚', '崙上', '潭頭', '進興'] },
+    { name: '麟洛鄉', lat: 22.6512, lng: 120.5270, kw: ['麟洛', '麟趾', '運動公園', '成功路'] },
+    { name: '九如鄉', lat: 22.7318, lng: 120.4903, kw: ['九如', '東寧', '後庄', '玉泉', '耆老', '三塊'] },
+    { name: '里港鄉', lat: 22.7793, lng: 120.4945, kw: ['里港', '土庫', '過江', '三廍', '載興', '中和'] },
+    { name: '鹽埔鄉', lat: 22.7544, lng: 120.5712, kw: ['鹽埔', '新圍', '大仁', '彭厝', '仕絨', '振興', '高朗'] },
+    { name: '高樹鄉', lat: 22.8266, lng: 120.6001, kw: ['高樹', '大津', '泰山', '新豐', '廣福', '建興', '菜寮'] },
+    { name: '萬巒鄉', lat: 22.5719, lng: 120.5681, kw: ['萬巒', '佳佐', '萬金', '五溝', '赤山', '成德', '硫黃'] },
+    { name: '竹田鄉', lat: 22.5858, lng: 120.5290, kw: ['竹田', '西勢', '二崙', '美崙', '頭崙', '六巷', '履豐'] },
+    { name: '新埤鄉', lat: 22.4694, lng: 120.5488, kw: ['新埤', '箕湖', '建功', '打鐵', '南豐'] },
+    { name: '枋寮鄉', lat: 22.3652, lng: 120.5944, kw: ['枋寮', '水底寮', '新開', '大庄', '東海', '玉泉'] },
+    { name: '新園鄉', lat: 22.5210, lng: 120.4590, kw: ['新園', '烏龍', '鹽埔漁港', '仙公廟', '五房', '興龍'] },
+    { name: '崁頂鄉', lat: 22.5142, lng: 120.5145, kw: ['崁頂', '南望安', '越溪', '港東', '北勢'] },
+    { name: '林邊鄉', lat: 22.4337, lng: 120.5150, kw: ['林邊', '崎峰', '水利', '竹林'] },
+    { name: '南州鄉', lat: 22.4902, lng: 120.5094, kw: ['南州', '溪北', '溪南', '七塊'] },
+    { name: '佳冬鄉', lat: 22.4167, lng: 120.5522, kw: ['佳冬', '羌園', '昌隆', '豐隆', '石光', '燄溫'] },
+    { name: '琉球鄉', lat: 22.3396, lng: 120.3694, kw: ['小琉球', '白沙', '大福', '杉福'] },
+    { name: '車城鄉', lat: 22.0715, lng: 120.7136, kw: ['車城', '四重溪', '海生館', '保力', '射寮', '海口'] },
+    { name: '滿州鄉', lat: 22.0205, lng: 120.8384, kw: ['滿州', '佳樂水', '港口', '長樂', '九棚', '旭海'] },
+    { name: '枋山鄉', lat: 22.2602, lng: 120.6540, kw: ['枋山', '楓港', '加祿', '成功'] },
+    { name: '三地門鄉', lat: 22.7138, lng: 120.6546, kw: ['三地門', '水門', '山川琉璃', '賽嘉', '口社', '青葉', '大社'] },
+    { name: '霧台鄉', lat: 22.7486, lng: 120.7316, kw: ['霧台', '霧臺', '神山', '好茶', '谷川', '阿禮'] },
+    { name: '瑪家鄉', lat: 22.7076, lng: 120.6579, kw: ['瑪家', '北葉', '涼山', '排灣', '禮納里', '原住民族'] },
+    { name: '泰武鄉', lat: 22.5896, lng: 120.6319, kw: ['泰武', '吾拉魯滋', '萬安', '佳平', '平和', '武潭'] },
+    { name: '來義鄉', lat: 22.5256, lng: 120.6345, kw: ['來義', '古樓', '南和', '丹林', '義林', '望嘉', '文樂'] },
+    { name: '春日鄉', lat: 22.3712, lng: 120.6295, kw: ['春日', '歸崇', '士文', '古華', '七佳', '力里'] },
+    { name: '獅子鄉', lat: 22.2016, lng: 120.7042, kw: ['獅子', '草埔', '丹路', '內文', '竹坑', '伊屯'] },
+    { name: '牡丹鄉', lat: 22.1257, lng: 120.7798, kw: ['牡丹', '石門', '旭海', '東源', '高士', '四林'] }
+  ];
+
+  // 官方真實票價快取：key = `${routeNumber}|${fromNorm}|${toNorm}`
+  const officialFareCache = new Map();
+  const fareInFlight = new Set();
+
+  function inferTownship(stop) {
+    if (!stop) return '屏東縣';
+    const rawArea = String(stop.area || '').trim();
+    if (rawArea && rawArea !== '屏東縣') return rawArea;
+
+    const name = String(stop.name || '');
+    // 注意：「東寧市場」在內埔，「東寧村」在九如／內埔；先比對較明確的關鍵字
+    if (name.includes('東寧市場')) return '內埔鄉';
+
+    for (const tw of PT_TOWNSHIPS) {
+      if (tw.kw.some((k) => name.includes(k))) return tw.name;
+    }
+
+    const lat = Number(stop.lat);
+    const lng = Number(stop.lng);
+    const isDefaultCoord = Math.abs(lat - 22.6693) < 0.0002 && Math.abs(lng - 120.4862) < 0.0002;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && !isDefaultCoord && window.BusSimulator?.haversineMeters) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const tw of PT_TOWNSHIPS) {
+        const d = window.BusSimulator.haversineMeters(lat, lng, tw.lat, tw.lng);
+        if (d < bestDist) {
+          bestDist = d;
+          best = tw.name;
+        }
+      }
+      if (best) return best;
+    }
+
+    return '屏東縣';
+  }
+
+  function getFareCacheKey(routeNumber, fromName, toName) {
+    return `${String(routeNumber || '').trim()}|${normalizeStopName(fromName)}|${normalizeStopName(toName)}`;
+  }
+
+  function getApiUrl(path) {
+    if (window.location.protocol === 'file:') return path;
+    return `${window.location.origin}${path}`;
+  }
+
+  // 非同步抓取官方真實票價（TDX RouteFare 優先，ebus.pthg.gov.tw 備援），成功後回呼更新 UI
+  async function fetchOfficialFare(route, dir, fromStop, toStop) {
+    if (!route || !fromStop || !toStop || window.location.protocol === 'file:') return null;
+    const key = getFareCacheKey(route.number, fromStop.name, toStop.name);
+    if (officialFareCache.has(key)) return officialFareCache.get(key);
+    if (fareInFlight.has(key)) return null;
+    fareInFlight.add(key);
+
+    try {
+      const tdxType = route.tdxType === 'InterCity' ? 'InterCity' : 'City';
+      const url = getApiUrl(
+        `/api/tdx/fare?route=${encodeURIComponent(route.number)}&type=${encodeURIComponent(tdxType)}&dir=${encodeURIComponent(dir || '')}&from=${encodeURIComponent(fromStop.name)}&to=${encodeURIComponent(toStop.name)}`
+      );
+      const res = await fetch(url, { method: 'GET' });
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (json.ok && json.found && Number.isFinite(Number(json.full)) && Number(json.full) > 0) {
+        const result = {
+          full: Number(json.full),
+          half: Number.isFinite(Number(json.half)) ? Number(json.half) : Math.round(Number(json.full) / 2),
+          source: json.source || 'tdx',
+          note: json.note || '官方票價'
+        };
+        officialFareCache.set(key, result);
+        return result;
+      }
+      // 沒找到官方票價也記錄 null，避免重複請求
+      officialFareCache.set(key, null);
+      return null;
+    } catch {
+      return null;
+    } finally {
+      fareInFlight.delete(key);
+    }
+  }
+
+  // 計算特定路線上兩站之間的票價：優先官方真實票價；無官方資料時改以 Haversine 里程估算
+  function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null) {
+    const fStop = fromStop || null;
+    const tStop = toStop || null;
+
+    if (fStop && tStop) {
+      const cached = officialFareCache.get(getFareCacheKey(route.number, fStop.name, tStop.name));
+      if (cached && cached.full > 0) {
+        return {
+          full: cached.full,
+          half: cached.half,
+          isEstimate: false,
+          source: cached.source,
+          note: cached.note
+        };
+      }
+    }
+
     if (route.fareType === 'segment') {
+      const full = route.baseFare || 12;
       return {
-        full: route.baseFare,
-        half: Math.round(route.baseFare / 2),
+        full,
+        half: Math.round(full / 2),
+        isEstimate: false,
         note: '屏東市區公車一段票（支援 TPass 月票）'
       };
     }
-    const full = Math.round(route.baseFare + Math.max(0, hopCount - 1) * (route.perStopFare || 2.2));
+
+    // 公路客運無官方票價回傳時，改用 Haversine 里程估算（絕不用站數 × 單價亂算）
+    const hasCoords =
+      fStop &&
+      tStop &&
+      Number.isFinite(Number(fStop.lat)) &&
+      Number.isFinite(Number(fStop.lng)) &&
+      Number.isFinite(Number(tStop.lat)) &&
+      Number.isFinite(Number(tStop.lng)) &&
+      (Math.abs(Number(fStop.lat) - Number(tStop.lat)) > 0.0005 ||
+        Math.abs(Number(fStop.lng) - Number(tStop.lng)) > 0.0005);
+
+    if (hasCoords && window.BusSimulator?.haversineMeters) {
+      const straightKm = window.BusSimulator.haversineMeters(fStop.lat, fStop.lng, tStop.lat, tStop.lng) / 1000;
+      const roadKm = Math.max(1, straightKm * 1.25);
+      const base = 23;
+      const extraKm = Math.max(0, roadKm - 8);
+      const full = Math.max(base, Math.round(base + extraKm * 3.1));
+      return {
+        full,
+        half: Math.round(full / 2),
+        isEstimate: true,
+        note: `依里程預估（約 ${roadKm.toFixed(1)} km，查詢官方票價中）`
+      };
+    }
+
+    const base = route.baseFare || 23;
     return {
-      full,
-      half: Math.round(full / 2),
-      note: `里程計費（經過 ${hopCount} 站，支援電子票證/TPass）`
+      full: base,
+      half: Math.round(base / 2),
+      isEstimate: true,
+      note: '依里程預估（查詢官方票價中）'
     };
   }
 
@@ -95,11 +257,13 @@ window.RoutePlanner = (() => {
       if (seenDirectKeys.has(directKey)) return;
       seenDirectKeys.add(directKey);
 
+      const fromStopObj = stops[stopList[iFrom]] || originStop || { id: originStopId, name: originNorm };
+      const toStopObj = stops[stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
       const eta = window.BusSimulator.getStopEta(route.id, dir, iFrom);
       const serviceEnded = !eta || eta.minutes >= 900;
       const waitMins = serviceEnded ? 0 : eta.minutes;
       const rideMins = estimateRideMinutes(route, dir, iFrom, iTo);
-      const fare = calculateFare(route, iFrom, iTo);
+      const fare = calculateFare(route, iFrom, iTo, fromStopObj, toStopObj);
       const crowding = eta?.bus
         ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy)
         : window.BusSimulator.estimateCrowdByContext
@@ -110,8 +274,8 @@ window.RoutePlanner = (() => {
         type: 'direct',
         route,
         dir,
-        fromStop: stops[stopList[iFrom]] || originStop || { id: originStopId, name: originNorm },
-        toStop: stops[stopList[iTo]] || destStop || { id: destStopId, name: destNorm },
+        fromStop: fromStopObj,
+        toStop: toStopObj,
         fromIdx: iFrom,
         toIdx: iTo,
         stopCount: iTo - iFrom,
@@ -189,16 +353,18 @@ window.RoutePlanner = (() => {
           const ride1 = estimateRideMinutes(l1.route, l1.dir, l1.iFrom, l1.t1);
           const transferWait = 6;
           const ride2 = estimateRideMinutes(r2, d2, t2, iTo);
-          const fare1 = calculateFare(l1.route, l1.iFrom, l1.t1);
-          const fare2 = calculateFare(r2, t2, iTo);
+          const fromStop1 = stops[l1.stopList[l1.iFrom]] || originStop || { id: originStopId, name: originNorm };
           const transferStop = stops[list2[t2]] || stops[l1.stopList[l1.t1]] || { id: tNorm, name: tNorm };
+          const toStop2 = stops[list2[iTo]] || destStop || { id: destStopId, name: destNorm };
+          const fare1 = calculateFare(l1.route, l1.iFrom, l1.t1, fromStop1, transferStop);
+          const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2);
 
           transfers.push({
             type: 'transfer',
             leg1: {
               route: l1.route,
               dir: l1.dir,
-              fromStop: stops[l1.stopList[l1.iFrom]] || originStop || { id: originStopId, name: originNorm },
+              fromStop: fromStop1,
               toStop: transferStop,
               stopCount: l1.t1 - l1.iFrom,
               rideMins: ride1,
@@ -214,7 +380,7 @@ window.RoutePlanner = (() => {
               route: r2,
               dir: d2,
               fromStop: transferStop,
-              toStop: stops[list2[iTo]] || destStop || { id: destStopId, name: destNorm },
+              toStop: toStop2,
               stopCount: iTo - t2,
               rideMins: ride2,
               fare: fare2
@@ -244,6 +410,8 @@ window.RoutePlanner = (() => {
     planTrip,
     calculateFare,
     estimateRideMinutes,
-    normalizeStopName
+    normalizeStopName,
+    inferTownship,
+    fetchOfficialFare
   };
 })();

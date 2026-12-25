@@ -9,17 +9,30 @@ window.HomeView = (() => {
 
   const BANNER_STORAGE_KEY = 'ptbus_home_banner_idx_v1';
   const BANNERS = [
+    // 日間風景（0–4）
     { src: 'assets/banners/dapeng.jpg', label: '屏東・大鵬灣', cls: 'banner-dapeng' },
     { src: 'assets/banners/victory.jpg', label: '屏東・勝利星村', cls: 'banner-victory' },
     { src: 'assets/banners/hengchun.jpg', label: '屏東・恆春古城', cls: 'banner-hengchun' },
     { src: 'assets/banners/dawu.jpg', label: '屏東・北大武山', cls: 'banner-dawu' },
-    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi' }
+    { src: 'assets/banners/eluanbi.jpg', label: '屏東・鵝鑾鼻', cls: 'banner-eluanbi' },
+    // 夜間／特色風景（5–9）
+    { src: 'assets/banners/donggang-boat.jpg', label: '屏東・東港燒王船', cls: 'banner-donggang' },
+    { src: 'assets/banners/nmmba-tunnel.jpg', label: '屏東・海生館海底隧道', cls: 'banner-nmmba' },
+    { src: 'assets/banners/gaoshi-shrine.jpg', label: '屏東・高士神社', cls: 'banner-gaoshi' },
+    { src: 'assets/banners/victory-night.jpg', label: '屏東・勝利星村（夜景）', cls: 'banner-victory-night' },
+    { src: 'assets/banners/kenting-forest-cave.jpg', label: '屏東・墾丁國家公園森林遊樂區', cls: 'banner-kenting-cave' }
   ];
 
   function loadBannerIndex() {
     try {
-      const n = Number(localStorage.getItem(BANNER_STORAGE_KEY));
-      if (Number.isInteger(n) && n >= 0 && n < BANNERS.length) return n;
+      const raw = localStorage.getItem(BANNER_STORAGE_KEY);
+      if (raw !== null && raw !== '') {
+        const n = Number(raw);
+        if (Number.isInteger(n)) {
+          return ((n % BANNERS.length) + BANNERS.length) % BANNERS.length;
+        }
+      }
+      if (document.documentElement.getAttribute('data-theme') === 'dark') return 5;
     } catch {
       // ignore storage errors
     }
@@ -372,5 +385,27 @@ window.HomeView = (() => {
     if (clockEl) clockEl.textContent = getClockText();
   }
 
-  return { render, updateLive };
+  function setBannerByTheme(theme) {
+    const nextIdx = theme === 'dark' ? 5 : 0;
+    bannerIdx = ((nextIdx % BANNERS.length) + BANNERS.length) % BANNERS.length;
+    saveBannerIndex(bannerIdx);
+    const bannerEl = document.getElementById('homeBannerCarousel');
+    const bannerImg = document.getElementById('homeBannerImg');
+    const bannerPill = document.getElementById('homeBannerPill');
+    if (!bannerEl || !bannerImg || !bannerPill) return;
+    const next = BANNERS[bannerIdx];
+    bannerImg.classList.add('is-fading');
+    setTimeout(() => {
+      bannerEl.className = `landmark-banner ${next.cls} home-banner`;
+      bannerImg.style.display = 'block';
+      bannerImg.src = next.src;
+      bannerImg.alt = next.label;
+      bannerPill.textContent = next.label;
+      requestAnimationFrame(() => {
+        bannerImg.classList.remove('is-fading');
+      });
+    }, 150);
+  }
+
+  return { render, updateLive, setBannerByTheme };
 })();

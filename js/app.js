@@ -430,6 +430,9 @@ window.AppStore = (() => {
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
       localStorage.setItem(STORAGE_KEYS.theme, state.theme);
       applyAccessibilitySettings();
+      if (window.HomeView?.setBannerByTheme) {
+        window.HomeView.setBannerByTheme(state.theme);
+      }
     });
 
     document.getElementById('toggleFontBtn')?.addEventListener('click', () => {

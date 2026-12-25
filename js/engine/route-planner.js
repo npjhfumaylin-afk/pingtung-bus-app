@@ -157,25 +157,44 @@ window.RoutePlanner = (() => {
       !s ||
       (Math.abs(Number(s.lat) - 22.6693) < 0.0002 && Math.abs(Number(s.lng) - 120.4862) < 0.0002);
 
-    // 公路客運無官方票價回傳時，改用 Haversine 里程估算（絕不用站數 × 單價亂算）
+    // 若該路線的站牌尚無真實座標，改向全站庫依正規化站名尋找相同站點的真實座標（讓 1780 與 8239 共用相同距離估算）
+    const resolveCoordStop = (s) => {
+      if (s && !isDefaultCoord(s) && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))) {
+        return s;
+      }
+      const targetNorm = normalizeStopName(s?.name);
+      if (!targetNorm) return s;
+      const all = Object.values(stops);
+      for (let i = 0; i < all.length; i++) {
+        const cand = all[i];
+        if (!cand || isDefaultCoord(cand)) continue;
+        if (normalizeStopName(cand.name) === targetNorm) return cand;
+      }
+      return s;
+    };
+
+    const cf = resolveCoordStop(fStop);
+    const ct = resolveCoordStop(tStop);
+
+    // 公路客運無官方票價回傳時，改用 Haversine 里程估算（絕不用站數 × 單價亂算，也不直接退回 NT$ 23 基本起跳價）
     const hasCoords =
-      fStop &&
-      tStop &&
-      !isDefaultCoord(fStop) &&
-      !isDefaultCoord(tStop) &&
-      Number.isFinite(Number(fStop.lat)) &&
-      Number.isFinite(Number(fStop.lng)) &&
-      Number.isFinite(Number(tStop.lat)) &&
-      Number.isFinite(Number(tStop.lng)) &&
-      (Math.abs(Number(fStop.lat) - Number(tStop.lat)) > 0.0005 ||
-        Math.abs(Number(fStop.lng) - Number(tStop.lng)) > 0.0005);
+      cf &&
+      ct &&
+      !isDefaultCoord(cf) &&
+      !isDefaultCoord(ct) &&
+      Number.isFinite(Number(cf.lat)) &&
+      Number.isFinite(Number(cf.lng)) &&
+      Number.isFinite(Number(ct.lat)) &&
+      Number.isFinite(Number(ct.lng)) &&
+      (Math.abs(Number(cf.lat) - Number(ct.lat)) > 0.0005 ||
+        Math.abs(Number(cf.lng) - Number(ct.lng)) > 0.0005);
 
     const statusSuffix = isPending && !hasResolved ? '，讀取官方票價中' : '，未取得官方起訖票價';
+    const base = 23;
 
     if (hasCoords && window.BusSimulator?.haversineMeters) {
-      const straightKm = window.BusSimulator.haversineMeters(fStop.lat, fStop.lng, tStop.lat, tStop.lng) / 1000;
+      const straightKm = window.BusSimulator.haversineMeters(cf.lat, cf.lng, ct.lat, ct.lng) / 1000;
       const roadKm = Math.max(1, straightKm * 1.25);
-      const base = 23;
       const extraKm = Math.max(0, roadKm - 8);
       const full = Math.max(base, Math.round(base + extraKm * 3.1));
       return {
@@ -187,13 +206,17 @@ window.RoutePlanner = (() => {
       };
     }
 
-    const base = route.baseFare || 23;
+    // 連同站名座標都查不到時，依站間距離統一套用相同里程公式（而非直接顯示 NT$ 23 起跳價）
+    const hopCount = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
+    const approxKm = Math.max(1, hopCount * 0.6);
+    const extraKm = Math.max(0, approxKm - 8);
+    const estFull = Math.max(base, Math.round(base + extraKm * 3.1));
     return {
-      full: base,
-      half: Math.round(base / 2),
+      full: estFull,
+      half: Math.round(estFull / 2),
       isEstimate: true,
       pending: isPending && !hasResolved,
-      note: `最低里程估計（${hasResolved ? '依基本里程起算' : '讀取官方票價中'}）`
+      note: `依里程估計（約 ${approxKm.toFixed(1)} km${statusSuffix}）`
     };
   }
 

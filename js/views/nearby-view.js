@@ -6,13 +6,17 @@
 window.NearbyView = (() => {
   const { presetLocations, routes } = window.PINGTUNG_DATA;
 
+  const DEFAULT_VISIBLE_STOPS = 20;
+
   const localState = {
     lat: presetLocations[0].lat,
     lng: presetLocations[0].lng,
-    locationLabel: presetLocations[0].name,
+    locationLabel: '尚未定位',
     isRealGps: false,
+    hasTriggeredSearch: false,
+    showAllStops: false,
     radiusMeters: 800,
-    gpsStatus: '預設模擬位於「屏東火車站 / 轉運站」（可點真實 GPS 或切換熱點）',
+    gpsStatus: '請點擊「取得真實 GPS」或下方「快速切換屏東地點測試」開始查詢',
     remoteStations: [],
     remoteKey: '',
     remoteLoading: false,
@@ -174,7 +178,7 @@ window.NearbyView = (() => {
   }
 
   function render(container) {
-    const nearby = mergeNearbyStations();
+    const nearby = localState.hasTriggeredSearch ? mergeNearbyStations() : [];
 
     container.innerHTML = `
       <div class="section-stack">
@@ -236,10 +240,21 @@ window.NearbyView = (() => {
     `;
 
     bindEvents(container);
-    fetchRemoteNearbyIfNeeded(container);
+    if (localState.hasTriggeredSearch) {
+      fetchRemoteNearbyIfNeeded(container);
+    }
   }
 
   function renderNearbyListHtml(nearby) {
+    if (!localState.hasTriggeredSearch) {
+      return `
+        <div class="empty-state">
+          <div class="empty-emoji">📍</div>
+          <p>請點擊上方 <strong>「取得真實 GPS」</strong> 或選擇任一 <strong>「屏東地點測試」</strong> 膠囊，即可查詢周邊站牌與即時公車。</p>
+        </div>
+      `;
+    }
+
     if (nearby.length === 0) {
       return `
         <div class="empty-state">
@@ -250,7 +265,10 @@ window.NearbyView = (() => {
       `;
     }
 
-    return nearby
+    const visible = localState.showAllStops ? nearby : nearby.slice(0, DEFAULT_VISIBLE_STOPS);
+    const remaining = Math.max(0, nearby.length - DEFAULT_VISIBLE_STOPS);
+
+    const cardsHtml = visible
       .map((item) => {
         const walkMins = Math.max(1, Math.round(item.distance / 75));
         return `
@@ -298,6 +316,17 @@ window.NearbyView = (() => {
         `;
       })
       .join('');
+
+    const toggleBtnHtml =
+      nearby.length > DEFAULT_VISIBLE_STOPS
+        ? `<button type="button" id="nearbyShowMoreBtn" class="chip-btn" style="width:100%;margin-top:8px;padding:10px 12px;font-weight:600;justify-content:center;">${
+            localState.showAllStops
+              ? `收合站牌（僅顯示最近 ${DEFAULT_VISIBLE_STOPS} 站）`
+              : `顯示更多（剩餘 ${remaining} 站）`
+          }</button>`
+        : '';
+
+    return cardsHtml + toggleBtnHtml;
   }
 
   function bindEvents(container) {
@@ -314,6 +343,8 @@ window.NearbyView = (() => {
             localState.lat = pos.coords.latitude;
             localState.lng = pos.coords.longitude;
             localState.isRealGps = true;
+            localState.hasTriggeredSearch = true;
+            localState.showAllStops = false;
             localState.locationLabel = '您的真實 GPS 位置';
             localState.gpsStatus = `座標 ${localState.lat.toFixed(4)}, ${localState.lng.toFixed(4)}`;
             render(container);
@@ -331,6 +362,7 @@ window.NearbyView = (() => {
     container.querySelectorAll('#radiusChips .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         localState.radiusMeters = Number(btn.dataset.radius);
+        localState.showAllStops = false;
         render(container);
       });
     });
@@ -342,13 +374,25 @@ window.NearbyView = (() => {
         localState.lat = loc.lat;
         localState.lng = loc.lng;
         localState.isRealGps = false;
+        localState.hasTriggeredSearch = true;
+        localState.showAllStops = false;
         localState.locationLabel = loc.name;
         localState.gpsStatus = `模擬座標 ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`;
         render(container);
       });
     });
 
+    bindShowMoreClick(container);
     bindPassingRowClicks(container);
+  }
+
+  function bindShowMoreClick(container) {
+    const btn = container.querySelector('#nearbyShowMoreBtn');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      localState.showAllStops = !localState.showAllStops;
+      updateLive(container);
+    });
   }
 
   function bindPassingRowClicks(container) {
@@ -361,9 +405,10 @@ window.NearbyView = (() => {
 
   function updateLive(container) {
     const listEl = container.querySelector('#nearbyStopsList');
-    if (!listEl) return;
+    if (!listEl || !localState.hasTriggeredSearch) return;
     const nearby = mergeNearbyStations();
     listEl.innerHTML = renderNearbyListHtml(nearby);
+    bindShowMoreClick(container);
     bindPassingRowClicks(container);
   }
 

@@ -126,7 +126,7 @@ window.RouteView = (() => {
               <span>•</span>
               <span>每 ${route.headwayMinutes} 分一班</span>
               <span>•</span>
-              <span>全票 NT$${route.baseFare}${route.fareType === 'mileage' ? ' 起' : ''}</span>
+              <span>基本票價 NT$${route.baseFare} 起</span>
             </div>
             <div class="route-live-summary">
               ${
@@ -236,7 +236,7 @@ window.RouteView = (() => {
       nearby: '◀ 返回附近站牌',
       favorites: '◀ 返回我的最愛',
       planner: '◀ 返回起訖規劃',
-      crowding: '◀ 返回擁擠/感測'
+      crowding: '◀ 返回擁擠回報'
     };
     const backBtnText = (localState.returnToTab && returnLabels[localState.returnToTab]) || '◀ 全部路線';
 
@@ -259,7 +259,7 @@ window.RouteView = (() => {
             <div class="route-num-badge large" style="background:${route.color}">${route.number}</div>
             <div class="detail-route-meta">
               <h2>${route.name}</h2>
-              <p>${route.operator} ｜ 本方向共 <b>${dirObj.stops.length} 站</b> ｜ 首末班 ${route.serviceHours} ｜ 全票 NT$${route.baseFare}${route.fareType === 'mileage' ? ' 起(里程)' : '(一段票)'}</p>
+              <p>${route.operator} ｜ 本方向共 <b>${dirObj.stops.length} 站</b> ｜ 首末班 ${route.serviceHours} ｜ 基本票價 NT$${route.baseFare}${route.fareType === 'mileage' ? ' 起（里程計費）' : ' 起（一段票）'}</p>
             </div>
           </div>
           <p class="route-desc-note">${route.description}</p>
@@ -476,7 +476,7 @@ window.RouteView = (() => {
         </div>
         <div id="busMapViewport" class="bus-map-viewport"></div>
         <div class="map-footer-note">
-          💡 點擊地圖上的小公車可檢視車牌、ESP32/群眾擁擠度來源並進行回報。若處於無網環境將自動切換為內建屏東座標向量地圖。
+          💡 點擊地圖上的小公車可檢視車牌、擁擠度來源並進行回報。若處於無網環境將自動切換為內建屏東座標向量地圖。
         </div>
       </div>
     `;

@@ -33,68 +33,6 @@ window.HomeView = (() => {
       : `TDX 官方即時 連線中 (${nowStr})`;
   }
 
-  function buildShortcutsHtml() {
-    const favRoutes = window.AppStore.getFavoriteRoutes ? window.AppStore.getFavoriteRoutes() : [];
-    const favStops = window.AppStore.getFavoriteStopRoutes ? window.AppStore.getFavoriteStopRoutes() : [];
-    const items = [];
-    const seen = new Set();
-
-    favRoutes.forEach((rid) => {
-      if (items.length >= 3) return;
-      const r = window.BusSimulator.getRouteById(rid);
-      if (!r) return;
-      const key = `r:${r.id}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      items.push({
-        label: `${r.number} 路`,
-        routeId: r.id,
-        dir: 'outbound',
-        kind: r.tdxType === 'InterCity' ? 'intercity' : 'city'
-      });
-    });
-
-    favStops.forEach((fs) => {
-      if (items.length >= 3) return;
-      const r = window.BusSimulator.getRouteById(fs.routeId);
-      const s = stops[fs.stopId];
-      if (!r || !s) return;
-      const key = `s:${fs.routeId}:${fs.stopId}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      items.push({
-        label: `${r.number}｜${s.name}`,
-        routeId: r.id,
-        dir: fs.dir || 'outbound',
-        kind: 'stop'
-      });
-    });
-
-    if (items.length === 0) return '';
-
-    return `
-      <div class="home-shortcuts" aria-label="常用捷徑">
-        <div class="home-shortcuts-row">
-          ${items
-            .map(
-              (it) => `
-              <button
-                type="button"
-                class="home-shortcut-pill"
-                data-shortcut-route="${escapeHtml(it.routeId)}"
-                data-shortcut-dir="${escapeHtml(it.dir)}"
-              >
-                <span class="hsp-dot ${it.kind}"></span>
-                <span>${escapeHtml(it.label)}</span>
-              </button>
-            `
-            )
-            .join('')}
-        </div>
-      </div>
-    `;
-  }
-
   function render(container) {
     container.innerHTML = `
       <div class="section-stack home-stack">
@@ -162,8 +100,8 @@ window.HomeView = (() => {
                 <path d="M16 14.2c2.2.3 4 1.9 4 4.3" />
               </svg>
             </div>
-            <div class="home-card-title">擁擠/感測</div>
-            <div class="home-card-sub">人潮推估與即時回報</div>
+            <div class="home-card-title">擁擠回報</div>
+            <div class="home-card-sub">時段推估與乘客回報</div>
           </button>
 
           <button type="button" class="home-card" data-home-go="favorites">
@@ -176,8 +114,6 @@ window.HomeView = (() => {
             <div class="home-card-sub">常用路線與站牌收藏</div>
           </button>
         </div>
-
-        <div id="homeShortcutsArea">${buildShortcutsHtml()}</div>
       </div>
     `;
 
@@ -338,15 +274,6 @@ window.HomeView = (() => {
   function updateLive(container) {
     const clockEl = container.querySelector('#homeClockText');
     if (clockEl) clockEl.textContent = getClockText();
-    const shortcutsEl = container.querySelector('#homeShortcutsArea');
-    if (shortcutsEl) {
-      shortcutsEl.innerHTML = buildShortcutsHtml();
-      shortcutsEl.querySelectorAll('[data-shortcut-route]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          window.AppStore.navigateToRoute(btn.dataset.shortcutRoute, btn.dataset.shortcutDir || 'outbound', 'home');
-        });
-      });
-    }
   }
 
   return { render, updateLive };

@@ -6,6 +6,7 @@
 window.CrowdingLabView = (() => {
   const { routes } = window.PINGTUNG_DATA;
 
+  const ENABLE_ESP32_UI = false; // 暫時隱藏 ESP32 / AIoT 硬體感測介面，保留底層程式碼以便日後恢復
   const DEFAULT_VISIBLE_BUSES = 30;
 
   const localState = {
@@ -84,12 +85,14 @@ window.CrowdingLabView = (() => {
         </div>
         <div class="hero-search-card">
           <div class="card-title-row">
-            <h2>👥 車內擁擠度與 AIoT 感測中心</h2>
-            <span class="pill-badge pill-orange">MVP 第三階段亮點</span>
+            <h2>👥 擁擠回報與人潮推估</h2>
           </div>
           <p class="card-subtitle">
-            採用混合模式：結合官方回傳、乘客群眾回報與車載 ESP32 Wi-Fi/BLE 訊號偵測，解決非六都公車缺乏即時擁擠度欄位的痛點。
+            整合時段與路線特性推估，以及乘客即時回報，協助掌握搭車舒適度。
           </p>
+          ${
+            ENABLE_ESP32_UI
+              ? `
           <div class="segmented-control" id="crowdingSubTab">
             <button class="seg-btn ${localState.subTab === 'crowd' ? 'active' : ''}" data-subtab="crowd">
               🙋 乘客即時回報
@@ -97,11 +100,13 @@ window.CrowdingLabView = (() => {
             <button class="seg-btn ${localState.subTab === 'esp32' ? 'active' : ''}" data-subtab="esp32">
               📡 ESP32 訊號偵測實驗室
             </button>
-          </div>
+          </div>`
+              : ''
+          }
         </div>
 
         <div id="crowdingSubContent">
-          ${localState.subTab === 'crowd' ? renderCrowdReportTabHtml() : renderEsp32LabTabHtml()}
+          ${!ENABLE_ESP32_UI || localState.subTab === 'crowd' ? renderCrowdReportTabHtml() : renderEsp32LabTabHtml()}
         </div>
       </div>
     `;

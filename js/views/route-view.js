@@ -471,12 +471,12 @@ window.RouteView = (() => {
             class="timeline-moving-bus ${crowd.colorClass}"
             data-bus-id="${bus.id}"
             style="top: ${pctFromTop}px;"
-            title="點擊回報 ${bus.plate} 擁擠度"
+            title="點擊回報 ${escapeHtml(bus.plate)} 擁擠度"
           >
             <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
             <div class="moving-bus-bubble">
-              <span class="mb-plate">${bus.plate}</span>
-              <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
+              <span class="mb-plate">${escapeHtml(bus.plate)}</span>
+              <span class="mb-crowd">${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
             </div>
           </div>
         `;
@@ -1272,8 +1272,8 @@ window.RouteView = (() => {
                 <div class="timeline-moving-bus ${crowd.colorClass}" data-bus-id="${bus.id}" style="top: ${pctFromTop}px;">
                   <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
                   <div class="moving-bus-bubble">
-                    <span class="mb-plate">${bus.plate}</span>
-                    <span class="mb-crowd">${crowd.icon} ${crowd.shortLabel}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
+                    <span class="mb-plate">${escapeHtml(bus.plate)}</span>
+                    <span class="mb-crowd">${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
                   </div>
                 </div>
               `;

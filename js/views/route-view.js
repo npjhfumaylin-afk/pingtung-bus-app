@@ -468,7 +468,8 @@ window.RouteView = (() => {
         const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
         return `
           <div
-            class="timeline-moving-bus ${crowd.colorClass}"
+            class="timeline-moving-bus"
+            data-crowd="${crowd.level}"
             data-bus-id="${bus.id}"
             style="top: ${pctFromTop}px;"
             title="點擊回報 ${escapeHtml(bus.plate)} 擁擠度"
@@ -1257,7 +1258,8 @@ window.RouteView = (() => {
             const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
             const topPx = 24 + bus.progress * ROW_HEIGHT;
             const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
-            el.className = `timeline-moving-bus ${crowd.colorClass}`;
+            el.className = 'timeline-moving-bus';
+            el.setAttribute('data-crowd', crowd.level);
             el.style.top = `${pctFromTop}px`;
             const crowdSpan = el.querySelector('.mb-crowd');
             if (crowdSpan) crowdSpan.innerHTML = `${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
@@ -1269,7 +1271,7 @@ window.RouteView = (() => {
               const topPx = 24 + bus.progress * ROW_HEIGHT;
               const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
               return `
-                <div class="timeline-moving-bus ${crowd.colorClass}" data-bus-id="${bus.id}" style="top: ${pctFromTop}px;">
+                <div class="timeline-moving-bus" data-crowd="${crowd.level}" data-bus-id="${bus.id}" style="top: ${pctFromTop}px;">
                   <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
                   <div class="moving-bus-bubble">
                     <span class="mb-plate">${escapeHtml(bus.plate)}</span>

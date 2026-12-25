@@ -720,24 +720,30 @@ body {
 .tl-buses-layer {
   position: absolute;
   left: 0;
-  width: 146px;
+  width: 108px;
   top: 0;
   bottom: 0;
+  background: transparent;
+  border: none;
   pointer-events: none;
   z-index: 4;
 }
 
-/* 平滑滑動的小公車動畫（專用左側車道，完全不遮擋右側站牌名稱） */
+/* 平滑滑動的小公車動畫（專用左側車道，完全不遮擋垂直軌道與站牌編號圓圈） */
 .timeline-moving-bus {
   position: absolute;
-  right: 2px;
+  left: 4px;
+  right: 4px;
   display: flex;
-  flex-direction: row-reverse;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   transform: translateY(-50%);
   transition: top 0.48s linear;
-  pointer-events: auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  pointer-events: none;
   cursor: pointer;
 }
 
@@ -3493,6 +3499,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .timeline-moving-bus,
+.timeline-moving-bus[data-crowd],
 .timeline-moving-bus.crowd-comfortable,
 .timeline-moving-bus.crowd-moderate,
 .timeline-moving-bus.crowd-crowded,
@@ -3500,6 +3507,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .timeline-moving-bus:focus,
 .timeline-moving-bus:focus-visible,
 [data-theme="dark"] .timeline-moving-bus,
+[data-theme="dark"] .timeline-moving-bus[data-crowd],
 [data-theme="dark"] .timeline-moving-bus.crowd-comfortable,
 [data-theme="dark"] .timeline-moving-bus.crowd-moderate,
 [data-theme="dark"] .timeline-moving-bus.crowd-crowded {
@@ -3533,8 +3541,11 @@ input[type="search"]::-webkit-search-cancel-button {
   pointer-events: auto;
 }
 
+.timeline-moving-bus[data-crowd="comfortable"] .moving-bus-icon,
 .timeline-moving-bus.crowd-comfortable .moving-bus-icon { border-color: #5C9172; }
+.timeline-moving-bus[data-crowd="moderate"] .moving-bus-icon,
 .timeline-moving-bus.crowd-moderate .moving-bus-icon { border-color: #D48A2D; }
+.timeline-moving-bus[data-crowd="crowded"] .moving-bus-icon,
 .timeline-moving-bus.crowd-crowded .moving-bus-icon { border-color: #C06344; }
 
 [data-theme="dark"] .timeline-moving-bus .moving-bus-icon {
@@ -3543,8 +3554,11 @@ input[type="search"]::-webkit-search-cancel-button {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
+[data-theme="dark"] .timeline-moving-bus[data-crowd="comfortable"] .moving-bus-icon,
 [data-theme="dark"] .timeline-moving-bus.crowd-comfortable .moving-bus-icon { border-color: #77B892; }
+[data-theme="dark"] .timeline-moving-bus[data-crowd="moderate"] .moving-bus-icon,
 [data-theme="dark"] .timeline-moving-bus.crowd-moderate .moving-bus-icon { border-color: #E2A24F; }
+[data-theme="dark"] .timeline-moving-bus[data-crowd="crowded"] .moving-bus-icon,
 [data-theme="dark"] .timeline-moving-bus.crowd-crowded .moving-bus-icon { border-color: #E07D5C; }
 
 .timeline-moving-bus .moving-bus-bubble {

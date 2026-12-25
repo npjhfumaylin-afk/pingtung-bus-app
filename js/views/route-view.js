@@ -195,6 +195,7 @@ window.RouteView = (() => {
         if (e.target.closest('.fav-star-btn')) return;
         localState.selectedRouteId = card.dataset.routeId;
         localState.selectedDir = 'outbound';
+        localState.returnToTab = null;
         localState.showListMode = false;
         render(container);
       });
@@ -226,12 +227,20 @@ window.RouteView = (() => {
     const isFav = window.AppStore.isRouteFavorite(route.id);
     const dirBuses = window.BusSimulator.getDisplayBuses(route.id, localState.selectedDir);
 
+    const returnLabels = {
+      nearby: '◀ 返回附近站牌',
+      favorites: '◀ 返回我的最愛',
+      planner: '◀ 返回起訖規劃',
+      crowding: '◀ 返回擁擠/感測'
+    };
+    const backBtnText = (localState.returnToTab && returnLabels[localState.returnToTab]) || '◀ 全部路線';
+
     container.innerHTML = `
       <div class="section-stack">
         <!-- 路線頂部導覽與控制列 -->
         <div class="detail-header-card">
           <div class="detail-top-bar">
-            <button class="btn-back" id="backToRouteListBtn">◀ 全部路線</button>
+            <button class="btn-back" id="backToRouteListBtn">${backBtnText}</button>
             <div class="detail-actions">
               <button class="btn-back" id="openTimetableBtn">📅 當日時刻表</button>
               <a class="btn-back ebus-ext-link" href="https://ebus.pthg.gov.tw/" target="_blank" rel="noopener">🌐 官方動態</a>
@@ -972,6 +981,12 @@ window.RouteView = (() => {
     const backBtn = container.querySelector('#backToRouteListBtn');
     if (backBtn) {
       backBtn.addEventListener('click', () => {
+        if (localState.returnToTab) {
+          const targetTab = localState.returnToTab;
+          localState.returnToTab = null;
+          window.AppStore.setTab(targetTab, { restoreScroll: true });
+          return;
+        }
         localState.showListMode = true;
         render(container);
       });
@@ -1199,13 +1214,15 @@ window.RouteView = (() => {
     }
   }
 
-  function openRoute(routeId, dir = 'outbound') {
+  function openRoute(routeId, dir = 'outbound', returnToTab = null) {
     localState.selectedRouteId = routeId;
     localState.selectedDir = dir;
+    localState.returnToTab = returnToTab || null;
     localState.showListMode = false;
   }
 
   function showAllRoutes() {
+    localState.returnToTab = null;
     localState.showListMode = true;
   }
 

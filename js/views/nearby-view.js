@@ -350,7 +350,7 @@ window.NearbyView = (() => {
   function bindPassingRowClicks(container) {
     container.querySelectorAll('.passing-bus-row[data-jump-route]').forEach((row) => {
       row.addEventListener('click', () => {
-        window.AppStore.navigateToRoute(row.dataset.jumpRoute, row.dataset.jumpDir);
+        window.AppStore.navigateToRoute(row.dataset.jumpRoute, row.dataset.jumpDir, 'nearby');
       });
     });
   }

@@ -134,18 +134,33 @@ window.AppStore = (() => {
   }
 
   // --- 頁面導航 ---
-  function setTab(tabName) {
+  state.tabScrollTop = {};
+
+  function setTab(tabName, options = {}) {
+    const main = document.getElementById('appMain');
+    if (main && state.activeTab) {
+      state.tabScrollTop[state.activeTab] = main.scrollTop;
+    }
     state.activeTab = tabName;
     document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     renderActiveView(true);
-    const main = document.getElementById('appMain');
-    if (main) main.scrollTop = 0;
+    if (main) {
+      if (options.restoreScroll && typeof state.tabScrollTop[tabName] === 'number') {
+        const targetScroll = state.tabScrollTop[tabName];
+        requestAnimationFrame(() => {
+          main.scrollTop = targetScroll;
+        });
+      } else {
+        main.scrollTop = 0;
+      }
+    }
   }
 
-  function navigateToRoute(routeId, dir = 'outbound') {
-    window.RouteView.openRoute(routeId, dir);
+  function navigateToRoute(routeId, dir = 'outbound', fromTab = null) {
+    const returnToTab = fromTab || (state.activeTab !== 'routes' ? state.activeTab : null);
+    window.RouteView.openRoute(routeId, dir, returnToTab);
     setTab('routes');
   }
 

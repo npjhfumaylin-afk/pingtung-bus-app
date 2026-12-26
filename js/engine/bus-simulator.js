@@ -18,6 +18,9 @@ window.BusSimulator = (() => {
     tdxEtaMap: {}, // key: `${routeNum}|${dir}|${stopNameNormalized}` -> { statusCode, minutes, nextBusTime, plate, updateTime }
     tdxScheduleMap: {}, // key: `${routeNum}|${dir}` -> ["06:21", "07:05", ...] (當日發車時刻表)
     tdxScheduleRequested: new Set(),
+    routeLiveStatus: {}, // key: routeNumber -> 'idle' | 'loading' | 'ok' | 'error'
+    routeLiveError: {},
+    routeLiveFetchedAt: {},
     crowdReports: [],
     listeners: new Set(),
     tdxTimer: null,
@@ -552,18 +555,14 @@ window.BusSimulator = (() => {
     const stopId = route.directions[dir].stops[stopIndex];
     const stopObj = stops[stopId];
 
-    // 1. 純 TDX 官方即時模式（絕不掉回下方模擬倒數 27 分）
+    // 1. 純 TDX 官方即時模式（按單一路線即時查詢；尚未查詢前不誤標「暫未連線」）
     if (state.dataMode === 'tdx') {
-      if (!state.tdxConfig.enabled) {
-        const isSyncing = Boolean(window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing());
-        return {
-          minutes: 999,
-          statusText: isSyncing ? '載入中…' : '暫未連線',
-          badgeKind: 'no_service',
-          isArriving: false,
-          isAtStop: false,
-          bus: null
-        };
+      const rStatus = state.routeLiveStatus[route.number] || 'idle';
+      if (rStatus === 'loading') {
+        return { minutes: 999, statusText: '載入中…', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+      }
+      if (!state.tdxConfig.enabled || rStatus === 'idle') {
+        return { minutes: 999, statusText: rStatus === 'error' ? '暫未連線' : '--', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
       }
       const tdx = lookupTdxEta(route, dir, stopObj);
       const dirActiveBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
@@ -890,15 +889,9 @@ window.BusSimulator = (() => {
   function ensureTdxPolling() {
     if (state.tdxTimer) return;
     state.tdxTimer = setInterval(() => {
-      if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
-        if (state.tdxConfig.cloudMode) {
-          syncFromCloudLive(true);
-          if (state.activeDetailRoute) {
-            fetchSingleRouteLive(state.activeDetailRoute.number, state.activeDetailRoute.tdxType || 'City');
-          }
-        } else {
-          syncTdxLive();
-        }
+      // 僅在有開啟單一路線詳情時每 20 秒輪詢「該條路線」，不再抓全縣 /api/tdx/live
+      if (state.dataMode === 'tdx' && state.activeDetailRoute) {
+        fetchSingleRouteLive(state.activeDetailRoute.number, state.activeDetailRoute.tdxType || 'City');
       }
     }, 20000);
   }
@@ -1080,38 +1073,74 @@ window.BusSimulator = (() => {
     });
   }
 
-  // 按需抓取單一路線即時資料：優先呼叫屏東官方 /api/ebus/live（後端失敗時自動 fallback 回 TDX）
+  // 按需抓取單一路線即時資料：優先呼叫屏東官方 /api/ebus/live（後端失敗時自動 fallback 回 TDX），含 13 秒逾時保護
   async function fetchSingleRouteLive(routeNumber, tdxType = 'InterCity') {
-    if (!routeNumber || window.location.protocol === 'file:') return { ok: false };
-    try {
-      const ebusUrl = getApiUrl(
-        `/api/ebus/live?route=${encodeURIComponent(routeNumber)}&type=${encodeURIComponent(tdxType)}`
-      );
-      const res = await fetch(ebusUrl, { method: 'GET' });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.ok) {
-          if (Array.isArray(json.stopCoords) && json.stopCoords.length > 0) {
-            applyEbusStopCoords(routeNumber, json.stopCoords);
-          }
-          return applyTdxPayload(json, true, true);
-        }
+    if (!routeNumber || window.location.protocol === 'file:') {
+      if (routeNumber) {
+        state.routeLiveStatus[routeNumber] = 'error';
+        state.routeLiveError[routeNumber] = '本機檔案模式無法連線 API';
+        notify();
       }
-    } catch {
-      // fallback to /api/tdx/live below
+      return { ok: false };
     }
 
+    state.routeLiveStatus[routeNumber] = 'loading';
+    state.routeLiveError[routeNumber] = null;
+    notify();
+
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutTimer = setTimeout(() => {
+      if (ctrl) ctrl.abort();
+    }, 13000);
+
     try {
-      const url = getApiUrl(
-        `/api/tdx/live?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(routeNumber)}`
-      );
-      const res = await fetch(url, { method: 'GET' });
-      if (!res.ok) return { ok: false };
-      const json = await res.json();
-      if (!json.ok || !json.configured) return { ok: false };
-      return applyTdxPayload(json, true, true);
-    } catch {
+      try {
+        const ebusUrl = getApiUrl(
+          `/api/ebus/live?route=${encodeURIComponent(routeNumber)}&type=${encodeURIComponent(tdxType)}`
+        );
+        const res = await fetch(ebusUrl, { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.ok) {
+            if (Array.isArray(json.stopCoords) && json.stopCoords.length > 0) {
+              applyEbusStopCoords(routeNumber, json.stopCoords);
+            }
+            const out = applyTdxPayload(json, true, true);
+            state.routeLiveStatus[routeNumber] = 'ok';
+            state.routeLiveFetchedAt[routeNumber] = Date.now();
+            notify();
+            return out;
+          }
+        }
+      } catch {
+        // fallback to /api/tdx/live below
+      }
+
+      try {
+        const url = getApiUrl(
+          `/api/tdx/live?type=${encodeURIComponent(tdxType)}&route=${encodeURIComponent(routeNumber)}`
+        );
+        const res = await fetch(url, { method: 'GET', signal: ctrl ? ctrl.signal : undefined });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.ok && json.configured) {
+            const out = applyTdxPayload(json, true, true);
+            state.routeLiveStatus[routeNumber] = 'ok';
+            state.routeLiveFetchedAt[routeNumber] = Date.now();
+            notify();
+            return out;
+          }
+        }
+      } catch {
+        // handled below
+      }
+
+      state.routeLiveStatus[routeNumber] = 'error';
+      state.routeLiveError[routeNumber] = '暫未取得即時動態';
+      notify();
       return { ok: false };
+    } finally {
+      clearTimeout(timeoutTimer);
     }
   }
 
@@ -1182,7 +1211,8 @@ window.BusSimulator = (() => {
       tdxType
     };
     if (state.dataMode === 'tdx') {
-      // 所有路線點開時優先呼叫 /api/ebus/live（含 8238、8230、509、505 等），後端失敗自動 fallback 回 TDX
+      ensureTdxPolling();
+      // 點開單一路線才即時抓取「這一條」路線資料（優先 /api/ebus/live，失敗 fallback /api/tdx/live）
       fetchSingleRouteLive(route.number, tdxType);
       // 預載當日班次表（後端快取 6 小時），作為 NextBusTime 備援
       fetchRouteSchedule(baseNum, tdxType);

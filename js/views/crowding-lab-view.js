@@ -11,6 +11,7 @@ window.CrowdingLabView = (() => {
 
   const localState = {
     subTab: 'crowd', // 'crowd' | 'esp32'
+    selectedRouteId: '',
     selectedBusId: '',
     noteInput: '',
     busFilterQuery: '',
@@ -45,13 +46,17 @@ window.CrowdingLabView = (() => {
   }
 
   function renderBusCardsHtml(visibleBuses) {
+    if (!localState.selectedRouteId) {
+      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">請先於上方選擇一條公車路線，系統會即時抓取該路線的線上車輛。</div>`;
+    }
     if (visibleBuses.length === 0) {
       const q = (localState.busFilterQuery || '').trim();
-      const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-      if (!q && isSyncing) {
+      const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
+      const rStatus = route ? window.BusSimulator.state.routeLiveStatus[route.number] || 'idle' : 'idle';
+      if (!q && (rStatus === 'loading' || rStatus === 'idle')) {
         return `
           <div style="grid-column:1/-1;">
-            <div class="inline-loading-note" role="status" style="margin-bottom:8px;"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</div>
+            <div class="inline-loading-note" role="status" style="margin-bottom:8px;"><span class="inline-spinner" aria-hidden="true"></span>正在取得 ${route ? escapeHtml(route.number) : ''} 路即時動態，請稍等…</div>
             <div class="skel-grid-2" aria-hidden="true">
               <div class="skel-card compact">
                 <div class="skel-row-between"><span class="skel-block skel-line skel-w-40"></span><span class="skel-block skel-line sm skel-w-30"></span></div>
@@ -66,10 +71,10 @@ window.CrowdingLabView = (() => {
             </div>
           </div>`;
       }
-      if (!q && !window.BusSimulator.state.tdxConfig.enabled) {
-        return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="crowdRetryBtn" style="margin-left:6px;">重試</button></div>`;
+      if (!q && rStatus === 'error') {
+        return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;">暫未取得即時動態 <button type="button" class="loading-retry-btn" id="crowdRetryBtn" style="margin-left:6px;">重試</button></div>`;
       }
-      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前無線上行駛車輛'}</div>`;
+      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前此路線無線上行駛車輛'}</div>`;
     }
     return visibleBuses
       .map((b) => {
@@ -136,12 +141,22 @@ window.CrowdingLabView = (() => {
     bindEvents(container);
   }
 
+  function getSelectedRouteBuses() {
+    if (!localState.selectedRouteId) return [];
+    return window.BusSimulator.state.buses.filter((b) => b.routeId === localState.selectedRouteId);
+  }
+
   function renderCrowdReportTabHtml() {
-    const buses = window.BusSimulator.state.buses;
+    const buses = getSelectedRouteBuses();
     const filteredBuses = getFilteredSortedBuses(buses);
     const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
     const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
     const reports = window.BusSimulator.state.crowdReports;
+    const sortedRoutes = [...routes].sort((a, b) =>
+      String(a.number).localeCompare(String(b.number), 'zh-Hant', { numeric: true })
+    );
+    const activeRoute = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
+    const rStatus = activeRoute ? window.BusSimulator.state.routeLiveStatus[activeRoute.number] || 'idle' : 'idle';
 
     return `
       <div class="section-stack">
@@ -151,16 +166,29 @@ window.CrowdingLabView = (() => {
             <h3>${window.Icons.svg('edit')} 我正在搭車 — 立即回報擁擠度</h3>
           </div>
           <div class="form-row">
+            <label for="reportRouteSelect">先選擇您要查詢／搭乘的路線：</label>
+            <select id="reportRouteSelect" class="select-input">
+              <option value="">請選擇路線（選取後才會抓取該路線即時車輛）</option>
+              ${sortedRoutes
+                .map(
+                  (r) => `<option value="${escapeHtml(r.id)}" ${r.id === localState.selectedRouteId ? 'selected' : ''}>${escapeHtml(r.number)} 路 — ${escapeHtml(String(r.name || '').replace(/\s*⇄\s*/g, ' → '))}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="form-row">
             <label for="reportBusSelect">選擇您搭乘的班次：</label>
             <select id="reportBusSelect" class="select-input" ${buses.length === 0 ? 'disabled' : ''}>
               ${
-                buses.length === 0
+                !localState.selectedRouteId
+                  ? '<option value="">請先選擇上方路線</option>'
+                  : buses.length === 0
                   ? `<option value="">${
-                      window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing()
+                      rStatus === 'loading' || rStatus === 'idle'
                         ? '即時車輛載入中…'
-                        : !window.BusSimulator.state.tdxConfig.enabled
-                        ? '即時動態暫未連線'
-                        : '目前無線上營運車輛'
+                        : rStatus === 'error'
+                        ? '暫未取得即時動態'
+                        : '目前此路線無線上營運車輛'
                     }</option>`
                   : buses
                       .map((b) => {
@@ -417,6 +445,20 @@ window.CrowdingLabView = (() => {
     });
 
     if (localState.subTab === 'crowd') {
+      const routeSel = container.querySelector('#reportRouteSelect');
+      if (routeSel) {
+        routeSel.addEventListener('change', (e) => {
+          localState.selectedRouteId = e.target.value;
+          localState.selectedBusId = '';
+          localState.showAllBuses = false;
+          render(container);
+          const route = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
+          if (route) {
+            window.BusSimulator.fetchSingleRouteLive(route.number, route.tdxType || 'City');
+          }
+        });
+      }
+
       const sel = container.querySelector('#reportBusSelect');
       if (sel) {
         sel.addEventListener('change', (e) => {
@@ -463,7 +505,8 @@ window.CrowdingLabView = (() => {
       }
 
       container.querySelector('#crowdRetryBtn')?.addEventListener('click', () => {
-        if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+        const route = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
+        if (route) window.BusSimulator.fetchSingleRouteLive(route.number, route.tdxType || 'City');
       });
 
       container.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
@@ -547,14 +590,35 @@ window.CrowdingLabView = (() => {
     const grid = container.querySelector('#allBusCrowdGrid');
     const badge = container.querySelector('#crowdBusCountBadge');
     const showMoreWrap = container.querySelector('#crowdShowMoreWrap');
-    const filteredBuses = getFilteredSortedBuses(window.BusSimulator.state.buses);
+    const busSel = container.querySelector('#reportBusSelect');
+    const buses = getSelectedRouteBuses();
+    const filteredBuses = getFilteredSortedBuses(buses);
     const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
+
+    if (busSel && localState.selectedRouteId) {
+      const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
+      const rStatus = route ? window.BusSimulator.state.routeLiveStatus[route.number] || 'idle' : 'idle';
+      busSel.disabled = buses.length === 0;
+      const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
+      busSel.innerHTML =
+        buses.length === 0
+          ? `<option value="">${rStatus === 'loading' || rStatus === 'idle' ? '即時車輛載入中…' : rStatus === 'error' ? '暫未取得即時動態' : '目前此路線無線上營運車輛'}</option>`
+          : buses
+              .map((b) => {
+                const r = window.BusSimulator.getRouteById(b.routeId);
+                const dirLabel = r?.directions[b.dir]?.label || b.dir;
+                const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+                return `<option value="${b.id}" ${selectedBus && b.id === selectedBus.id ? 'selected' : ''}>${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}</option>`;
+              })
+              .join('');
+    }
 
     if (badge) badge.textContent = `${filteredBuses.length} 台`;
     if (grid) {
       grid.innerHTML = renderBusCardsHtml(visibleBuses);
       grid.querySelector('#crowdRetryBtn')?.addEventListener('click', () => {
-        if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+        const route = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
+        if (route) window.BusSimulator.fetchSingleRouteLive(route.number, route.tdxType || 'City');
       });
       grid.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
         card.addEventListener('click', () => {

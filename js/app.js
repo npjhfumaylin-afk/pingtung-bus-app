@@ -154,7 +154,13 @@ window.AppStore = (() => {
     }
     state.activeTab = tabName;
     const shell = document.querySelector('.app-shell');
-    if (shell) shell.setAttribute('data-active-tab', tabName);
+    if (shell) {
+      shell.setAttribute('data-active-tab', tabName);
+      if (tabName !== 'routes') {
+        shell.setAttribute('data-route-detail', 'false');
+        window.BusSimulator.selectActiveDetailRoute(null);
+      }
+    }
 
     document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
@@ -181,11 +187,6 @@ window.AppStore = (() => {
       } else {
         main.scrollTop = 0;
       }
-    }
-
-    // 進入需要即時車輛清單的分頁時，若尚未同步全路線或資料過期，立即自動背景同步（不等人點進路線）
-    if (tabName === 'routes' || tabName === 'crowding' || tabName === 'favorites') {
-      ensureTdxSynced(false);
     }
   }
 
@@ -428,30 +429,34 @@ window.AppStore = (() => {
     const homeRefreshBtn = document.getElementById('homeRefreshBtn');
 
     let text;
-    if (tdxSyncing) {
-      text = tdxSlowNotice ? '連線較慢，請再稍等一下…' : '資料更新中，請稍等…';
-    } else {
+    const activeRoute = window.BusSimulator.state.activeDetailRoute;
+    const rStatus = activeRoute ? window.BusSimulator.state.routeLiveStatus[activeRoute.number] || 'idle' : 'idle';
+    const isRouteLoading = tdxSyncing || rStatus === 'loading';
+
+    if (isRouteLoading) {
+      text = tdxSlowNotice ? '連線較慢，請再稍等一下…' : '正在取得此路線即時動態，請稍等…';
+    } else if (activeRoute && rStatus === 'ok') {
       const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
       const syncTime = window.BusSimulator.state.tdxConfig.lastSyncTime;
-      text = window.BusSimulator.state.tdxConfig.enabled
-        ? `TDX 官方即時 (${syncTime ? syncTime.slice(0, 5) : nowStr})`
-        : 'TDX 官方即時（暫未連線）';
+      text = `TDX 官方即時 (${syncTime ? syncTime.slice(0, 5) : nowStr})`;
+    } else if (activeRoute && rStatus === 'error') {
+      text = '暫未取得即時動態';
+    } else {
+      text = '點選路線載入即時動態';
     }
 
     if (clockEl) {
-      clockEl.innerHTML = tdxSyncing
+      clockEl.innerHTML = isRouteLoading
         ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${text}</span>`
         : text;
     }
     if (homeClockEl) {
-      homeClockEl.innerHTML = tdxSyncing
-        ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>${text}</span>`
-        : text;
+      homeClockEl.textContent = text;
     }
     [refreshBtn, homeRefreshBtn].forEach((b) => {
       if (!b) return;
-      b.disabled = tdxSyncing;
-      b.classList.toggle('is-spinning', tdxSyncing);
+      b.disabled = isRouteLoading;
+      b.classList.toggle('is-spinning', isRouteLoading);
     });
     updateProgressBars();
   }
@@ -539,8 +544,10 @@ window.AppStore = (() => {
       }
     });
 
-    // 純 TDX 即時模式：手動或自動全路線同步（防連點＋4 秒慢速提醒）
+    // 按需單線同步：只抓目前開啟的那一條路線（不再於啟動或清單頁自動抓全縣）
     const runTdxSync = async ({ manual = false } = {}) => {
+      const active = window.BusSimulator.state.activeDetailRoute;
+      if (!active) return { ok: false, skipped: true };
       if (tdxSyncing) return { ok: false, pending: true };
       tdxSyncing = true;
       tdxSlowNotice = false;
@@ -555,15 +562,11 @@ window.AppStore = (() => {
       renderActiveView(false);
       let res = { ok: false };
       try {
-        res = await window.BusSimulator.tryAutoConnectCloudTdx();
+        res = await window.BusSimulator.fetchSingleRouteLive(active.number, active.tdxType || 'City');
         tdxLastSyncOk = Boolean(res && res.ok);
         if (tdxLastSyncOk) tdxLastSyncAtMs = Date.now();
-        const active = window.BusSimulator.state.activeDetailRoute;
-        if (active) {
-          await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, active.tdxType || 'City');
-        }
         if (manual) {
-          showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
+          showToast(res && res.ok ? `已更新 ${active.number} 路即時動態` : '暫未取得即時動態，請稍後再試', 2400);
         }
       } finally {
         clearTimeout(tdxSlowTimer);
@@ -575,13 +578,9 @@ window.AppStore = (() => {
       return res;
     };
 
-    const ensureTdxSyncedImpl = (force = false) => {
-      const cfg = window.BusSimulator.state.tdxConfig;
-      const stale = !tdxLastSyncAtMs || Date.now() - tdxLastSyncAtMs > TDX_POLL_INTERVAL_MS;
-      if (force || !cfg.enabled || !cfg.allRoutesSynced || stale) {
-        return runTdxSync({ manual: false });
-      }
-      return Promise.resolve({ ok: true, cached: true });
+    const ensureTdxSyncedImpl = () => {
+      // 按需架構：不在清單頁／首頁自動抓全縣即時資料
+      return Promise.resolve({ ok: true, skipped: true });
     };
 
     const refreshTdx = () => runTdxSync({ manual: true });
@@ -628,33 +627,9 @@ window.AppStore = (() => {
     syncModeToolbarUi();
     renderActiveView(true);
 
-    // 優先載入靜態路線索引檔 js/data/routes-index.json，只在即時動態時呼叫 /api/tdx/live
-    tdxSyncing = true;
-    tdxSlowNotice = false;
-    clearTimeout(tdxSlowTimer);
-    tdxSlowTimer = setTimeout(() => {
-      if (tdxSyncing) {
-        tdxSlowNotice = true;
-        syncModeToolbarUi();
-      }
-    }, 4000);
-    syncModeToolbarUi();
-
+    // 啟動時只載入靜態路線索引檔 js/data/routes-index.json，絕不自動抓全縣即時動態
     window.BusSimulator.loadStaticRoutesIndex().then((idxRes) => {
       if (idxRes && idxRes.ok) renderActiveView(true);
-      return window.BusSimulator.tryAutoConnectCloudTdx();
-    }).then((res) => {
-      tdxLastSyncOk = Boolean(res && res.ok);
-      if (tdxLastSyncOk) tdxLastSyncAtMs = Date.now();
-      if (res && res.ok) {
-        showToast('已自動連線雲端 TDX 即時動態（無需輸入金鑰）', 3200);
-      }
-    }).finally(() => {
-      clearTimeout(tdxSlowTimer);
-      tdxSyncing = false;
-      tdxSlowNotice = false;
-      syncModeToolbarUi();
-      renderActiveView(true);
     });
 
     // 訂閱引擎更新並定時推進（同步更新 2px 進度條）

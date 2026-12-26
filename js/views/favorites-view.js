@@ -7,13 +7,7 @@ window.FavoritesView = (() => {
   const { stops } = window.PINGTUNG_DATA;
 
   function renderFavStatusBannerHtml() {
-    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-    if (isSyncing) {
-      return `<div class="inline-loading-row"><span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
-    }
-    if (!window.BusSimulator.state.tdxConfig.enabled) {
-      return `<div class="inline-loading-row"><span class="inline-loading-note">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="favRetryBtn">重試</button></span></div>`;
-    }
+    // 按需即時架構：我的最愛清單頁不自動抓全縣動態，點進單一路線後即時載入
     return '';
   }
 
@@ -138,11 +132,7 @@ window.FavoritesView = (() => {
                 <div class="fav-sub">${
                   activeBuses.length > 0
                     ? `${activeBuses.length} 台車行駛中 ${crowd ? `• ${crowd.icon} ${crowd.shortLabel}` : ''}`
-                    : !window.BusSimulator.state.tdxConfig.enabled
-                    ? window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing()
-                      ? '即時動態載入中…'
-                      : '即時動態暫未連線'
-                    : '目前無班次行駛中'
+                    : '點擊查看即時動態'
                 }</div>
               </div>
             </div>

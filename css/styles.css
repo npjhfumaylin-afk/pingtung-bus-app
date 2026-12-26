@@ -3828,3 +3828,117 @@ input[type="search"]::-webkit-search-cancel-button {
 [data-theme="dark"] .crowd-vote-btn small {
   color: #C7CFCB;
 }
+
+
+/* =========================================================
+   按需即時架構：隱藏清單頁狀態列 ＋ 極簡靜態路線清單列
+   ========================================================= */
+
+/* 頂端 TDX 官方即時狀態列與 2px 進度條：僅在單一路線詳情頁顯示 */
+.app-shell > .sim-control-bar {
+  display: none;
+}
+
+.app-shell[data-active-tab="routes"][data-route-detail="true"] > .sim-control-bar {
+  display: flex;
+}
+
+/* 極簡單行靜態路線清單 */
+.minimal-route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-card.route-card-minimal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 2px 8px rgba(31, 78, 74, 0.04);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.route-card.route-card-minimal:hover {
+  border-color: rgba(31, 78, 74, 0.32);
+}
+
+.route-card.route-card-minimal:active {
+  transform: scale(0.99);
+}
+
+.route-num-badge.minimal {
+  min-width: 62px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-align: center;
+  color: #FFFDF9;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fav-star-btn.minimal {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.fav-star-btn.minimal.is-fav {
+  color: #D48A2D;
+}
+
+.route-minimal-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-minimal-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .route-card.route-card-minimal {
+  background: #1B2522;
+  border-color: #2B3B36;
+}
+
+[data-theme="dark"] .route-card.route-card-minimal:hover {
+  border-color: #5C9172;
+  background: #22302C;
+}
+
+[data-theme="dark"] .route-minimal-title {
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .fav-star-btn.minimal.is-fav {
+  color: #E2A24F;
+}
+
+[data-theme="dark"] .route-minimal-arrow {
+  color: #A5B0AA;
+}

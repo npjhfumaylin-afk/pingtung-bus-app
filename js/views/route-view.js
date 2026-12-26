@@ -98,6 +98,8 @@ window.RouteView = (() => {
   }
 
   function renderRouteList(container) {
+    const shell = document.querySelector('.app-shell');
+    if (shell) shell.setAttribute('data-route-detail', 'false');
     window.BusSimulator.selectActiveDetailRoute(null);
     const filtered = getFilteredRoutes();
     const categories = [
@@ -108,23 +110,6 @@ window.RouteView = (() => {
       { id: 'tourist', label: '觀光好行' }
     ];
 
-    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-    const skelRouteCardsHtml = isSyncing
-      ? `<div class="skel-stack" aria-hidden="true">${[0, 1, 2]
-          .map(
-            () => `
-          <div class="skel-card row">
-            <span class="skel-block skel-badge"></span>
-            <div class="skel-col">
-              <span class="skel-block skel-line lg skel-w-70"></span>
-              <span class="skel-block skel-line sm skel-w-50"></span>
-            </div>
-            <span class="skel-block skel-star"></span>
-          </div>`
-          )
-          .join('')}</div>`
-      : '';
-
     container.innerHTML = `
       <div class="section-stack">
         <div class="landmark-banner banner-dapeng">
@@ -134,13 +119,6 @@ window.RouteView = (() => {
         <div class="hero-search-card">
           <div class="card-title-row">
             <h2>${window.Icons.svg('bus')} 屏東公車路線查詢</h2>
-            ${
-              isSyncing
-                ? `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
-                : !window.BusSimulator.state.tdxConfig.enabled
-                ? `<span class="inline-loading-note">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="routesRetryBtn">重試</button></span>`
-                : ''
-            }
           </div>
           <div class="search-input-wrap input-clear-wrap">
             <span class="search-icon">${window.Icons.svg('search')}</span>
@@ -167,8 +145,7 @@ window.RouteView = (() => {
           </div>
         </div>
 
-        <div class="route-cards-list" id="routeCardsList">
-          ${skelRouteCardsHtml}
+        <div class="route-cards-list minimal-route-list" id="routeCardsList">
           ${
             filtered.length === 0
               ? `<div class="empty-state">
@@ -185,53 +162,22 @@ window.RouteView = (() => {
     bindListEvents(container);
   }
 
-  function renderLiveSummaryHtml(activeBuses, sampleBus, crowd) {
-    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-    const enabled = window.BusSimulator.state.tdxConfig.enabled;
-    if (activeBuses.length > 0) {
-      return `<span class="live-dot-text">● ${activeBuses.length} 台車行駛中</span>${
-        crowd ? `<span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel} (${escapeHtml(sampleBus.plate)})</span>` : ''
-      }`;
-    }
-    if (isSyncing) {
-      return `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中…</span>`;
-    }
-    if (!enabled) {
-      return `<span class="tag-subtle">即時動態暫未連線</span>`;
-    }
-    return `<span class="tag-subtle">非發車時段 / 末班駛離</span>`;
+  function formatMinimalRouteTitle(name) {
+    return String(name || '').replace(/\s*⇄\s*/g, ' → ');
   }
 
   function renderRouteCardHtml(route) {
-    const activeBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === route.id);
     const isFav = window.AppStore.isRouteFavorite(route.id);
-    const sampleBus = activeBuses[0];
-    const crowd = sampleBus ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy) : null;
+    const titleText = formatMinimalRouteTitle(route.name);
 
     return `
-      <div class="route-card" data-route-id="${route.id}">
-        <div class="route-card-main">
-          <div class="route-num-badge" style="background:${route.color}">${route.number}</div>
-          <div class="route-card-info">
-            <div class="route-card-top">
-              <span class="route-name">${route.name}</span>
-              <span class="tag-subtle">${route.categoryLabel}</span>
-            </div>
-            <div class="route-meta-row">
-              <span>${route.operator}</span>
-              <span>•</span>
-              <span>每 ${route.headwayMinutes} 分一班</span>
-              <span>•</span>
-              <span>基本票價 NT$${route.baseFare} 起</span>
-            </div>
-            <div class="route-live-summary">
-              ${renderLiveSummaryHtml(activeBuses, sampleBus, crowd)}
-            </div>
-          </div>
-        </div>
-        <button class="fav-star-btn ${isFav ? 'is-fav' : ''}" data-fav-route="${route.id}" title="加入/移除我的最愛">
+      <div class="route-card route-card-minimal" data-route-id="${escapeHtml(route.id)}" role="button" tabindex="0">
+        <div class="route-num-badge minimal" style="background:${route.color}">${escapeHtml(route.number)}</div>
+        <button class="fav-star-btn minimal ${isFav ? 'is-fav' : ''}" data-fav-route="${escapeHtml(route.id)}" title="加入/移除我的最愛" aria-label="收藏 ${escapeHtml(route.number)} 路">
           ${window.Icons.svg(isFav ? 'star-filled' : 'star')}
         </button>
+        <span class="route-minimal-title">${escapeHtml(titleText)}</span>
+        <span class="route-minimal-arrow" aria-hidden="true">${window.Icons.svg('chevron-right')}</span>
       </div>
     `;
   }
@@ -336,6 +282,8 @@ window.RouteView = (() => {
   }
 
   function renderRouteDetail(container) {
+    const shell = document.querySelector('.app-shell');
+    if (shell) shell.setAttribute('data-route-detail', 'true');
     const route = window.BusSimulator.getRouteById(localState.selectedRouteId) || routes[0];
     const hasOutbound = route.directions.outbound && route.directions.outbound.stops.length > 0;
     const hasInbound = route.directions.inbound && route.directions.inbound.stops.length > 0;
@@ -416,7 +364,7 @@ window.RouteView = (() => {
 
         <!-- 該方向目前線上行駛車輛快覽與擁擠回報入口 -->
         <div class="active-buses-strip" id="activeBusesStrip">
-          ${renderActiveBusesStripHtml(dirBuses)}
+          ${renderActiveBusesStripHtml(dirBuses, route)}
         </div>
 
         <!-- 核心動態視覺區 -->
@@ -436,16 +384,26 @@ window.RouteView = (() => {
     }
   }
 
-  function renderActiveBusesStripHtml(dirBuses) {
+  function renderActiveBusesStripHtml(dirBuses, routeObj = null) {
     if (dirBuses.length === 0) {
-      const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-      if (isSyncing) {
-        return `<div class="strip-empty"><span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
+      const active = routeObj || window.BusSimulator.getRouteById(localState.selectedRouteId);
+      const rStatus = active ? window.BusSimulator.state.routeLiveStatus[active.number] || 'idle' : 'idle';
+      if (rStatus === 'loading' || rStatus === 'idle') {
+        return `
+          <div class="strip-empty">
+            <div class="inline-loading-note" role="status" style="margin-bottom:8px;"><span class="inline-spinner" aria-hidden="true"></span>正在取得此路線即時動態，請稍等…</div>
+            <div class="skel-stack" aria-hidden="true">
+              <div class="skel-card compact">
+                <div class="skel-row-between"><span class="skel-block skel-line skel-w-40"></span><span class="skel-block skel-pill"></span></div>
+                <span class="skel-block skel-line sm skel-w-60"></span>
+              </div>
+            </div>
+          </div>`;
       }
-      if (!window.BusSimulator.state.tdxConfig.enabled) {
-        return `<div class="strip-empty">即時動態暫未連線，請點擊右上重新整理按鈕重試。</div>`;
+      if (rStatus === 'error') {
+        return `<div class="strip-empty">暫未取得即時動態 <button type="button" class="loading-retry-btn" id="detailRetryLiveBtn" style="margin-left:6px;">重試</button></div>`;
       }
-      return `<div class="strip-empty">目前此方向暫無行駛中車輛，請留意發車班距。</div>`;
+      return `<div class="strip-empty">目前無班次行駛中 / 非發車時段。</div>`;
     }
     return `
       <div class="strip-title">${window.Icons.svg('bus')} 本方向線上公車（點擊車輛可回報車內擁擠度）：</div>
@@ -1226,17 +1184,7 @@ window.RouteView = (() => {
   // 即時局部刷新（500ms tick 呼叫）：只更新車輛位置與到站時間，不重建輸入框與頁面捲動位置
   function updateLive(container) {
     if (localState.showListMode) {
-      // 列表模式下只更新動態摘要數字
-      container.querySelectorAll('.route-card').forEach((card) => {
-        const rid = card.dataset.routeId;
-        const activeBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === rid);
-        const sampleBus = activeBuses[0];
-        const summaryEl = card.querySelector('.route-live-summary');
-        if (summaryEl) {
-          const crowd = sampleBus ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy) : null;
-          summaryEl.innerHTML = renderLiveSummaryHtml(activeBuses, sampleBus, crowd);
-        }
-      });
+      // 極簡靜態清單模式：不做即時 DOM 更新，避免浪費資源或閃出動態標籤
       return;
     }
 
@@ -1247,7 +1195,10 @@ window.RouteView = (() => {
 
     const strip = container.querySelector('#activeBusesStrip');
     if (strip) {
-      strip.innerHTML = renderActiveBusesStripHtml(dirBuses);
+      strip.innerHTML = renderActiveBusesStripHtml(dirBuses, route);
+      strip.querySelector('#detailRetryLiveBtn')?.addEventListener('click', () => {
+        window.BusSimulator.fetchSingleRouteLive(route.number, route.tdxType || 'City');
+      });
       strip.querySelectorAll('[data-report-bus]').forEach((el) => {
         el.addEventListener('click', () => window.AppStore.openReportModal(el.dataset.reportBus));
       });

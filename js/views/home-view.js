@@ -314,17 +314,6 @@ window.HomeView = (() => {
           <span class="landmark-pill" id="homeBannerPill">${activeBanner.label}</span>
         </div>
 
-        <div class="sim-control-bar home-status-bar">
-          <div class="sim-status-left">
-            <span class="live-beacon"></span>
-            <span id="homeClockText">${escapeHtml(getClockText())}</span>
-          </div>
-          <div class="sim-controls-right">
-            <button id="homeRefreshBtn" class="sim-btn home-refresh-btn" title="立即重新抓取即時動態" aria-label="重新整理">↻</button>
-          </div>
-          <div class="tdx-progress-track" id="homeProgressTrack" aria-hidden="true"><div class="tdx-progress-fill" id="homeProgressFill"></div></div>
-        </div>
-
         <div class="home-weather-card" id="homeWeatherCard" aria-live="polite">
           ${renderWeatherInner(loadWeatherCache(), false)}
         </div>

@@ -23,12 +23,14 @@ window.BusSimulator = (() => {
     tdxTimer: null,
     tdxConfig: {
       enabled: false,
+      allRoutesSynced: false,
       cloudMode: false, // true 表示使用雲端環境變數金鑰（前端零金鑰）
       apiBase: (typeof window.TDX_PROXY_BASE === 'string' ? window.TDX_PROXY_BASE : '').replace(/\/+$/, ''),
       clientId: '',
       clientSecret: '',
-      lastSyncStatus: '尚未偵測到雲端金鑰（目前使用「真實時刻」模式，可於雲端設定環境變數或下方手動測試）',
-      lastSyncTime: null
+      lastSyncStatus: '尚未連線即時動態，請稍候或點擊重新整理',
+      lastSyncTime: null,
+      lastError: null
     }
   };
 
@@ -162,6 +164,7 @@ window.BusSimulator = (() => {
   function getDisplayBuses(routeId, dir) {
     const route = getRouteById(routeId);
     if (!route) return [];
+    if (state.dataMode === 'tdx' && !state.tdxConfig.enabled) return [];
     const realBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
 
     if (state.dataMode !== 'tdx') return realBuses;
@@ -228,37 +231,13 @@ window.BusSimulator = (() => {
     return result;
   }
 
-  // 初始化展示模擬車輛與乘客回報紀錄
+  // 初始化：嚴禁填入任何假車輛或假即時擁擠度，一律等真實 TDX / eBus 回傳
   function init() {
     state.demoBuses = [];
-    routes.forEach((route) => {
-      route.initialBuses.forEach((b, idx) => {
-        const stopList = route.directions[b.dir].stops;
-        const maxIdx = stopList.length - 1;
-        const clampedProgress = Math.min(Math.max(b.progress, 0), maxIdx - 0.05);
-        state.demoBuses.push({
-          id: `${route.id}_${b.plate}`,
-          routeId: route.id,
-          routeNumber: route.number,
-          plate: b.plate,
-          dir: b.dir,
-          progress: clampedProgress,
-          speedFactor: b.speedFactor || 1.0,
-          occupancy: b.baseOccupancy,
-          crowdingSource: b.crowdingSource,
-          reportCount: b.crowdingSource === 'crowd' ? (idx % 3) + 2 : 0,
-          lastUpdated: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
-          angle: 0,
-          lat: stops[stopList[Math.floor(clampedProgress)]].lat,
-          lng: stops[stopList[Math.floor(clampedProgress)]].lng
-        });
-      });
-    });
-
+    state.timetableBuses = [];
+    state.tdxBuses = [];
+    state.buses = [];
     state.crowdReports = loadCrowdReports();
-
-    rebuildTimetableBuses();
-    syncActiveBusPool();
   }
 
   // 依據「目前真實時鐘 + 官方時刻表」推算出正在路網中行駛的班次與其進度
@@ -321,12 +300,13 @@ window.BusSimulator = (() => {
   }
 
   function syncActiveBusPool() {
-    if (state.dataMode === 'tdx' && state.tdxConfig.enabled) {
-      state.buses = state.tdxBuses;
+    if (state.dataMode === 'tdx') {
+      // 純即時模式：尚未連線或失敗時一律回傳空陣列，絕不退回任何假車輛
+      state.buses = state.tdxConfig.enabled ? state.tdxBuses : [];
     } else if (state.dataMode === 'timetable') {
       state.buses = state.timetableBuses;
     } else {
-      state.buses = state.demoBuses;
+      state.buses = [];
     }
     updateBusCoordinates();
   }
@@ -575,7 +555,15 @@ window.BusSimulator = (() => {
     // 1. 純 TDX 官方即時模式（絕不掉回下方模擬倒數 27 分）
     if (state.dataMode === 'tdx') {
       if (!state.tdxConfig.enabled) {
-        return { minutes: 999, statusText: '連線中', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+        const isSyncing = Boolean(window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing());
+        return {
+          minutes: 999,
+          statusText: isSyncing ? '載入中…' : '暫未連線',
+          badgeKind: 'no_service',
+          isArriving: false,
+          isAtStop: false,
+          bus: null
+        };
       }
       const tdx = lookupTdxEta(route, dir, stopObj);
       const dirActiveBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
@@ -1054,7 +1042,11 @@ window.BusSimulator = (() => {
     state.tdxEtaMap = nextEtaMap;
     state.tdxBuses = nextTdxBuses;
     state.tdxConfig.enabled = true;
+    if (!mergeOnly) {
+      state.tdxConfig.allRoutesSynced = true;
+    }
     state.tdxConfig.cloudMode = isCloudMode;
+    state.tdxConfig.lastError = null;
     state.dataMode = 'tdx';
     state.tdxConfig.lastSyncTime = json.fetchedAt || new Date().toLocaleTimeString('zh-TW', { hour12: false });
     const modeLabel = isCloudMode ? '雲端環境變數自動連線' : '手動金鑰測試連線';
@@ -1225,10 +1217,12 @@ window.BusSimulator = (() => {
 
       return applyTdxPayload(json, true);
     } catch (err) {
+      state.tdxConfig.lastError = err.message || '連線失敗';
       if (!silent) {
-        state.tdxConfig.lastSyncStatus = `雲端 TDX 連線失敗（${err.message}），已維持本地即時時刻表模式`;
+        state.tdxConfig.lastSyncStatus = `雲端即時動態連線失敗（${err.message}），請重試`;
         notify();
       }
+      syncActiveBusPool();
       return { ok: false, configured: true, message: err.message };
     }
   }
@@ -1295,8 +1289,11 @@ window.BusSimulator = (() => {
       return applyTdxPayload(json, false);
     } catch (err) {
       state.tdxConfig.enabled = false;
+      state.tdxConfig.allRoutesSynced = false;
       state.tdxConfig.cloudMode = false;
-      state.tdxConfig.lastSyncStatus = `TDX 連線失敗（${err.message}），已降級為本地即時時刻表模式`;
+      state.tdxConfig.lastError = err.message || '連線失敗';
+      state.tdxConfig.lastSyncStatus = `即時動態連線失敗（${err.message}），請稍後重試`;
+      syncActiveBusPool();
       notify();
       return { ok: false, message: state.tdxConfig.lastSyncStatus };
     }

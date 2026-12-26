@@ -515,12 +515,7 @@ window.PINGTUNG_DATA = (() => {
           stopOffsets: [0, 1, 2, 3, 4, 5, 7, 9, 11, 12, 14, 15, 20, 23, 24, 25, 28, 30, 31, 32, 33, 36, 38, 39, 41, 42, 44, 45, 46]
         }
       },
-      initialBuses: [
-        { plate: 'EAL-0958', dir: 'outbound', progress: 8.35, crowdingSource: 'esp32', baseOccupancy: 39, speedFactor: 1.0 },
-        { plate: 'EAL-0962', dir: 'outbound', progress: 18.8, crowdingSource: 'crowd', baseOccupancy: 22, speedFactor: 0.95 },
-        { plate: 'FAD-112', dir: 'inbound', progress: 5.4, crowdingSource: 'official', baseOccupancy: 11, speedFactor: 1.02 },
-        { plate: 'EAL-0965', dir: 'inbound', progress: 16.2, crowdingSource: 'crowd', baseOccupancy: 28, speedFactor: 0.98 }
-      ]
+      initialBuses: []
     },
     {
       id: '505',
@@ -551,11 +546,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['07:05', '08:15', '09:35', '11:05', '12:35', '14:35', '16:05', '17:35', '19:05']
         }
       },
-      initialBuses: [
-        { plate: 'KKB-1501', dir: 'outbound', progress: 4.65, crowdingSource: 'crowd', baseOccupancy: 15, speedFactor: 1.0 },
-        { plate: 'KKB-1507', dir: 'outbound', progress: 11.2, crowdingSource: 'official', baseOccupancy: 26, speedFactor: 0.96 },
-        { plate: 'KKB-1512', dir: 'inbound', progress: 6.1, crowdingSource: 'crowd', baseOccupancy: 12, speedFactor: 1.03 }
-      ]
+      initialBuses: []
     },
     {
       id: '506',
@@ -586,10 +577,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['07:15', '08:35', '10:05', '11:45', '13:45', '15:35', '17:15', '18:45']
         }
       },
-      initialBuses: [
-        { plate: 'KKB-1603', dir: 'outbound', progress: 4.1, crowdingSource: 'official', baseOccupancy: 9, speedFactor: 1.0 },
-        { plate: 'KKB-1608', dir: 'inbound', progress: 6.4, crowdingSource: 'crowd', baseOccupancy: 21, speedFactor: 0.94 }
-      ]
+      initialBuses: []
     },
     {
       id: '516',
@@ -620,10 +608,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['07:05', '08:15', '09:55', '12:10', '14:55', '17:10', '18:25', '20:00']
         }
       },
-      initialBuses: [
-        { plate: 'EAL-0881', dir: 'outbound', progress: 4.2, crowdingSource: 'esp32', baseOccupancy: 14, speedFactor: 1.05 },
-        { plate: 'EAL-0885', dir: 'inbound', progress: 11.5, crowdingSource: 'crowd', baseOccupancy: 17, speedFactor: 0.97 }
-      ]
+      initialBuses: []
     },
     {
       id: '8201',
@@ -655,10 +640,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['06:40', '07:55', '09:10', '10:40', '12:10', '14:10', '15:40', '17:20', '18:50', '20:20', '21:40']
         }
       },
-      initialBuses: [
-        { plate: 'FAC-721', dir: 'outbound', progress: 6.8, crowdingSource: 'official', baseOccupancy: 31, speedFactor: 1.0 },
-        { plate: 'FAC-729', dir: 'inbound', progress: 10.9, crowdingSource: 'crowd', baseOccupancy: 16, speedFactor: 0.98 }
-      ]
+      initialBuses: []
     },
     {
       id: '8227',
@@ -690,10 +672,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['07:20', '09:00', '11:10', '13:30', '15:40', '17:50', '19:50']
         }
       },
-      initialBuses: [
-        { plate: 'FAC-805', dir: 'outbound', progress: 12.2, crowdingSource: 'crowd', baseOccupancy: 13, speedFactor: 0.92 },
-        { plate: 'FAC-810', dir: 'inbound', progress: 7.1, crowdingSource: 'official', baseOccupancy: 24, speedFactor: 1.0 }
-      ]
+      initialBuses: []
     },
     {
       id: '8239',
@@ -725,11 +704,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['06:10', '07:45', '09:30', '11:15', '13:15', '15:15', '17:15', '19:00', '20:30']
         }
       },
-      initialBuses: [
-        { plate: '912-U9', dir: 'outbound', progress: 18.6, crowdingSource: 'official', baseOccupancy: 25, speedFactor: 0.95 },
-        { plate: '915-U9', dir: 'outbound', progress: 64.2, crowdingSource: 'crowd', baseOccupancy: 14, speedFactor: 1.0 },
-        { plate: '918-U9', dir: 'inbound', progress: 34.1, crowdingSource: 'crowd', baseOccupancy: 18, speedFactor: 1.0 }
-      ]
+      initialBuses: []
     },
     {
       id: '9189',
@@ -761,10 +736,7 @@ window.PINGTUNG_DATA = (() => {
           timetable: ['08:30', '10:00', '11:30', '13:00', '14:30', '16:00', '17:30', '19:00', '20:30']
         }
       },
-      initialBuses: [
-        { plate: 'KKA-8891', dir: 'outbound', progress: 3.75, crowdingSource: 'crowd', baseOccupancy: 41, speedFactor: 1.02 },
-        { plate: 'KKA-8895', dir: 'inbound', progress: 4.3, crowdingSource: 'official', baseOccupancy: 27, speedFactor: 0.96 }
-      ]
+      initialBuses: []
     }
   ];
 

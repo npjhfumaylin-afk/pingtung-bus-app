@@ -182,6 +182,11 @@ window.AppStore = (() => {
         main.scrollTop = 0;
       }
     }
+
+    // 進入需要即時車輛清單的分頁時，若尚未同步全路線或資料過期，立即自動背景同步（不等人點進路線）
+    if (tabName === 'routes' || tabName === 'crowding' || tabName === 'favorites') {
+      ensureTdxSynced(false);
+    }
   }
 
   function navigateToRoute(routeId, dir = 'outbound', fromTab = null) {
@@ -534,9 +539,9 @@ window.AppStore = (() => {
       }
     });
 
-    // 純 TDX 即時模式：立即更新按鈕（防連點＋4 秒慢速提醒）
-    const refreshTdx = async () => {
-      if (tdxSyncing) return;
+    // 純 TDX 即時模式：手動或自動全路線同步（防連點＋4 秒慢速提醒）
+    const runTdxSync = async ({ manual = false } = {}) => {
+      if (tdxSyncing) return { ok: false, pending: true };
       tdxSyncing = true;
       tdxSlowNotice = false;
       clearTimeout(tdxSlowTimer);
@@ -547,15 +552,19 @@ window.AppStore = (() => {
         }
       }, 4000);
       syncModeToolbarUi();
+      renderActiveView(false);
+      let res = { ok: false };
       try {
-        const res = await window.BusSimulator.tryAutoConnectCloudTdx();
+        res = await window.BusSimulator.tryAutoConnectCloudTdx();
         tdxLastSyncOk = Boolean(res && res.ok);
         if (tdxLastSyncOk) tdxLastSyncAtMs = Date.now();
         const active = window.BusSimulator.state.activeDetailRoute;
-        if (active && active.tdxType === 'InterCity') {
-          await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, 'InterCity');
+        if (active) {
+          await window.BusSimulator.fetchSingleRouteLive(active.parentRoute || active.number, active.tdxType || 'City');
         }
-        showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
+        if (manual) {
+          showToast(res && res.ok ? '已更新 TDX 最新即時動態' : '目前無法連線 TDX，請稍後再試', 2400);
+        }
       } finally {
         clearTimeout(tdxSlowTimer);
         tdxSyncing = false;
@@ -563,8 +572,21 @@ window.AppStore = (() => {
         syncModeToolbarUi();
         renderActiveView(true);
       }
+      return res;
     };
+
+    const ensureTdxSyncedImpl = (force = false) => {
+      const cfg = window.BusSimulator.state.tdxConfig;
+      const stale = !tdxLastSyncAtMs || Date.now() - tdxLastSyncAtMs > TDX_POLL_INTERVAL_MS;
+      if (force || !cfg.enabled || !cfg.allRoutesSynced || stale) {
+        return runTdxSync({ manual: false });
+      }
+      return Promise.resolve({ ok: true, cached: true });
+    };
+
+    const refreshTdx = () => runTdxSync({ manual: true });
     window.AppStore.refreshTdx = refreshTdx;
+    window.AppStore.ensureTdxSynced = ensureTdxSyncedImpl;
     document.getElementById('btnRefreshTdx')?.addEventListener('click', refreshTdx);
 
     // 點擊彈窗遮罩關閉
@@ -673,6 +695,13 @@ window.AppStore = (() => {
 
   document.addEventListener('DOMContentLoaded', bootstrap);
 
+  function ensureTdxSynced() {
+    if (window.AppStore && typeof window.AppStore.ensureTdxSynced === 'function' && window.AppStore.ensureTdxSynced !== ensureTdxSynced) {
+      return window.AppStore.ensureTdxSynced(false);
+    }
+    return Promise.resolve({ ok: false });
+  }
+
   return {
     isRouteFavorite,
     toggleFavoriteRoute,
@@ -691,6 +720,8 @@ window.AppStore = (() => {
     getEtaBadgeClass,
     showToast,
     isTdxSyncing: () => tdxSyncing,
+    hasTdxFailed: () => !tdxSyncing && !window.BusSimulator.state.tdxConfig.enabled,
+    ensureTdxSynced,
     refreshTdx: () => document.getElementById('btnRefreshTdx')?.click()
   };
 })();

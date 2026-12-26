@@ -215,7 +215,17 @@ window.NearbyView = (() => {
       localState.remoteLoading = false;
       localState.remoteSlow = false;
       const slot = container.querySelector('#nearbyLoadingNote');
-      if (slot) slot.innerHTML = '';
+      if (slot) {
+        const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+        if (!isSyncing && !window.BusSimulator.state.tdxConfig.enabled) {
+          slot.innerHTML = `<span class="inline-loading-note">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="nearbyRetryBtn">重試</button></span>`;
+          slot.querySelector('#nearbyRetryBtn')?.addEventListener('click', () => {
+            if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+          });
+        } else {
+          slot.innerHTML = '';
+        }
+      }
     }
   }
 
@@ -284,6 +294,7 @@ window.NearbyView = (() => {
 
     bindEvents(container);
     if (localState.hasTriggeredSearch) {
+      if (window.AppStore?.ensureTdxSynced) window.AppStore.ensureTdxSynced(false);
       fetchRemoteNearbyIfNeeded(container);
     }
   }

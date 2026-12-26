@@ -6,6 +6,17 @@
 window.FavoritesView = (() => {
   const { stops } = window.PINGTUNG_DATA;
 
+  function renderFavStatusBannerHtml() {
+    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+    if (isSyncing) {
+      return `<div class="inline-loading-row"><span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
+    }
+    if (!window.BusSimulator.state.tdxConfig.enabled) {
+      return `<div class="inline-loading-row"><span class="inline-loading-note">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="favRetryBtn">重試</button></span></div>`;
+    }
+    return '';
+  }
+
   function render(container) {
     const favRoutes = window.AppStore.getFavoriteRoutes();
     const favStopRoutes = window.AppStore.getFavoriteStopRoutes();
@@ -24,6 +35,7 @@ window.FavoritesView = (() => {
           </div>
           <p class="card-subtitle">儲存常搭的屏東公車路線與候車站牌，開啟 App 立即掌握到站分鐘數與車內擁擠度。</p>
         </div>
+        <div id="favStatusBanner">${renderFavStatusBannerHtml()}</div>
 
         <!-- 常用站牌＋路線捷徑 -->
         <div class="panel-card">
@@ -123,9 +135,15 @@ window.FavoritesView = (() => {
               <div class="route-num-badge small" style="background:${route.color}">${route.number}</div>
               <div>
                 <div class="fav-title">${route.name}</div>
-                <div class="fav-sub">${activeBuses.length} 台車行駛中 ${
-          crowd ? `• ${crowd.icon} ${crowd.shortLabel}` : ''
-        }</div>
+                <div class="fav-sub">${
+                  activeBuses.length > 0
+                    ? `${activeBuses.length} 台車行駛中 ${crowd ? `• ${crowd.icon} ${crowd.shortLabel}` : ''}`
+                    : !window.BusSimulator.state.tdxConfig.enabled
+                    ? window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing()
+                      ? '即時動態載入中…'
+                      : '即時動態暫未連線'
+                    : '目前無班次行駛中'
+                }</div>
               </div>
             </div>
             <div class="fav-item-right">
@@ -168,6 +186,10 @@ window.FavoritesView = (() => {
   }
 
   function bindEvents(container) {
+    container.querySelector('#favRetryBtn')?.addEventListener('click', () => {
+      if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+    });
+
     container.querySelectorAll('[data-jump-route]').forEach((el) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('[data-remove-fav-stop],[data-remove-fav-route],[data-remove-alert]')) return;
@@ -203,9 +225,11 @@ window.FavoritesView = (() => {
   }
 
   function updateLive(container) {
+    const bannerEl = container.querySelector('#favStatusBanner');
     const stopsEl = container.querySelector('#favStopsContainer');
     const routesEl = container.querySelector('#favRoutesContainer');
     const alertsEl = container.querySelector('#favAlertsContainer');
+    if (bannerEl) bannerEl.innerHTML = renderFavStatusBannerHtml();
     if (stopsEl) stopsEl.innerHTML = renderFavStopsHtml(window.AppStore.getFavoriteStopRoutes());
     if (routesEl) routesEl.innerHTML = renderFavRoutesHtml(window.AppStore.getFavoriteRoutes());
     if (alertsEl) alertsEl.innerHTML = renderAlertsHtml(window.AppStore.getAlerts());

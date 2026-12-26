@@ -137,6 +137,8 @@ window.RouteView = (() => {
             ${
               isSyncing
                 ? `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span>`
+                : !window.BusSimulator.state.tdxConfig.enabled
+                ? `<span class="inline-loading-note">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="routesRetryBtn">重試</button></span>`
                 : ''
             }
           </div>
@@ -183,10 +185,26 @@ window.RouteView = (() => {
     bindListEvents(container);
   }
 
+  function renderLiveSummaryHtml(activeBuses, sampleBus, crowd) {
+    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+    const enabled = window.BusSimulator.state.tdxConfig.enabled;
+    if (activeBuses.length > 0) {
+      return `<span class="live-dot-text">● ${activeBuses.length} 台車行駛中</span>${
+        crowd ? `<span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel} (${escapeHtml(sampleBus.plate)})</span>` : ''
+      }`;
+    }
+    if (isSyncing) {
+      return `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中…</span>`;
+    }
+    if (!enabled) {
+      return `<span class="tag-subtle">即時動態暫未連線</span>`;
+    }
+    return `<span class="tag-subtle">非發車時段 / 末班駛離</span>`;
+  }
+
   function renderRouteCardHtml(route) {
     const activeBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === route.id);
     const isFav = window.AppStore.isRouteFavorite(route.id);
-    // 找出目前最寬敞或代表性的擁擠度
     const sampleBus = activeBuses[0];
     const crowd = sampleBus ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy) : null;
 
@@ -207,18 +225,7 @@ window.RouteView = (() => {
               <span>基本票價 NT$${route.baseFare} 起</span>
             </div>
             <div class="route-live-summary">
-              ${
-                activeBuses.length > 0
-                  ? `<span class="live-dot-text">● ${activeBuses.length} 台車行駛中</span>`
-                  : !window.BusSimulator.state.tdxConfig.enabled
-                  ? `<span class="inline-loading-note"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中…</span>`
-                  : `<span class="tag-subtle">非發車時段 / 末班駛離</span>`
-              }
-              ${
-                crowd
-                  ? `<span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel} (${sampleBus.plate})</span>`
-                  : ''
-              }
+              ${renderLiveSummaryHtml(activeBuses, sampleBus, crowd)}
             </div>
           </div>
         </div>
@@ -294,6 +301,10 @@ window.RouteView = (() => {
         localState.category = btn.dataset.cat;
         render(container);
       });
+    });
+
+    container.querySelector('#routesRetryBtn')?.addEventListener('click', () => {
+      if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
     });
 
     bindCardClicks(container);
@@ -427,6 +438,13 @@ window.RouteView = (() => {
 
   function renderActiveBusesStripHtml(dirBuses) {
     if (dirBuses.length === 0) {
+      const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+      if (isSyncing) {
+        return `<div class="strip-empty"><span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>即時動態載入中，請稍等…</span></div>`;
+      }
+      if (!window.BusSimulator.state.tdxConfig.enabled) {
+        return `<div class="strip-empty">即時動態暫未連線，請點擊右上重新整理按鈕重試。</div>`;
+      }
       return `<div class="strip-empty">目前此方向暫無行駛中車輛，請留意發車班距。</div>`;
     }
     return `
@@ -1216,14 +1234,7 @@ window.RouteView = (() => {
         const summaryEl = card.querySelector('.route-live-summary');
         if (summaryEl) {
           const crowd = sampleBus ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy) : null;
-          summaryEl.innerHTML = `
-            ${
-              activeBuses.length > 0
-                ? `<span class="live-dot-text">● ${activeBuses.length} 台車行駛中</span>`
-                : `<span class="tag-subtle">非發車時段 / 末班駛離</span>`
-            }
-            ${crowd ? `<span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel} (${sampleBus.plate})</span>` : ''}
-          `;
+          summaryEl.innerHTML = renderLiveSummaryHtml(activeBuses, sampleBus, crowd);
         }
       });
       return;

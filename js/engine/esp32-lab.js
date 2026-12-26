@@ -8,7 +8,7 @@
 
 window.Esp32Lab = (() => {
   const labState = {
-    targetBusId: '509_EAL-0958',
+    targetBusId: '',
     rssiThreshold: -65, // dBm，越高代表距離感測器越近
     minDurationSec: 60, // 秒，剔除短暫閃現封包
     randomMacPenalty: 0.85, // 隨機 MAC 與一人多機去重係數

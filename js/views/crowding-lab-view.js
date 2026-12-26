@@ -11,7 +11,7 @@ window.CrowdingLabView = (() => {
 
   const localState = {
     subTab: 'crowd', // 'crowd' | 'esp32'
-    selectedBusId: '509_EAL-0958',
+    selectedBusId: '',
     noteInput: '',
     busFilterQuery: '',
     showAllBuses: false
@@ -66,7 +66,10 @@ window.CrowdingLabView = (() => {
             </div>
           </div>`;
       }
-      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前尚無線上營運車輛'}</div>`;
+      if (!q && !window.BusSimulator.state.tdxConfig.enabled) {
+        return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;">即時動態暫未連線 <button type="button" class="loading-retry-btn" id="crowdRetryBtn" style="margin-left:6px;">重試</button></div>`;
+      }
+      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前無線上行駛車輛'}</div>`;
     }
     return visibleBuses
       .map((b) => {
@@ -149,17 +152,27 @@ window.CrowdingLabView = (() => {
           </div>
           <div class="form-row">
             <label for="reportBusSelect">選擇您搭乘的班次：</label>
-            <select id="reportBusSelect" class="select-input">
-              ${buses
-                .map((b) => {
-                  const r = window.BusSimulator.getRouteById(b.routeId);
-                  const dirLabel = r?.directions[b.dir]?.label || b.dir;
-                  const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
-                  return `<option value="${b.id}" ${b.id === selectedBus.id ? 'selected' : ''}>
-                    ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}
-                  </option>`;
-                })
-                .join('')}
+            <select id="reportBusSelect" class="select-input" ${buses.length === 0 ? 'disabled' : ''}>
+              ${
+                buses.length === 0
+                  ? `<option value="">${
+                      window.AppStore?.isTdxSyncing && window.AppStore.isTdxSyncing()
+                        ? '即時車輛載入中…'
+                        : !window.BusSimulator.state.tdxConfig.enabled
+                        ? '即時動態暫未連線'
+                        : '目前無線上營運車輛'
+                    }</option>`
+                  : buses
+                      .map((b) => {
+                        const r = window.BusSimulator.getRouteById(b.routeId);
+                        const dirLabel = r?.directions[b.dir]?.label || b.dir;
+                        const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+                        return `<option value="${b.id}" ${selectedBus && b.id === selectedBus.id ? 'selected' : ''}>
+                          ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}
+                        </option>`;
+                      })
+                      .join('')
+              }
             </select>
           </div>
 
@@ -449,6 +462,10 @@ window.CrowdingLabView = (() => {
         });
       }
 
+      container.querySelector('#crowdRetryBtn')?.addEventListener('click', () => {
+        if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+      });
+
       container.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
         card.addEventListener('click', () => {
           window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);
@@ -536,6 +553,9 @@ window.CrowdingLabView = (() => {
     if (badge) badge.textContent = `${filteredBuses.length} 台`;
     if (grid) {
       grid.innerHTML = renderBusCardsHtml(visibleBuses);
+      grid.querySelector('#crowdRetryBtn')?.addEventListener('click', () => {
+        if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+      });
       grid.querySelectorAll('.bus-mini-status[data-jump-route]').forEach((card) => {
         card.addEventListener('click', () => {
           window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir);

@@ -329,6 +329,7 @@ window.PlannerView = (() => {
 
     bindEvents(container);
     if (ready && plan) {
+      if (window.AppStore?.ensureTdxSynced) window.AppStore.ensureTdxSynced(false);
       fetchOfficialFaresForPlan(container, plan);
     }
   }
@@ -364,6 +365,10 @@ window.PlannerView = (() => {
     const isHalf = localState.fareMode === 'half';
 
     let html = '';
+    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
+    if (!isSyncing && !window.BusSimulator.state.tdxConfig.enabled) {
+      html += `<div class="inline-loading-row"><span class="inline-loading-note">即時班次暫未連線（下方顯示靜態路線與票價資訊） <button type="button" class="loading-retry-btn" id="plannerRetryBtn">重試</button></span></div>`;
+    }
 
     if (plan.direct.length > 0) {
       html += `
@@ -601,6 +606,9 @@ window.PlannerView = (() => {
   }
 
   function bindItineraryClicks(container) {
+    container.querySelector('#plannerRetryBtn')?.addEventListener('click', () => {
+      if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+    });
     container.querySelectorAll('.itinerary-card[data-jump-route]').forEach((card) => {
       card.addEventListener('click', () => {
         window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir, 'planner');

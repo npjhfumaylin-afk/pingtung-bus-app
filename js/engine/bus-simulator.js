@@ -453,7 +453,7 @@ window.BusSimulator = (() => {
     if (level === 'moderate') {
       return { level: 'moderate', label: '快滿座（僅剩零星座位，即將客滿）', shortLabel: '快滿座', icon: dot('moderate'), colorClass: 'crowd-moderate', occupancy: 26 };
     }
-    return { level: 'comfortable', label: '有空位（尚有不少座位，可輕鬆入座）', shortLabel: '有空位', icon: dot('comfortable'), colorClass: 'crowd-comfortable', occupancy: 12 };
+    return { level: 'comfortable', label: '有空位（座位充足，可輕鬆入座）', shortLabel: '有空位', icon: dot('comfortable'), colorClass: 'crowd-comfortable', occupancy: 12 };
   }
 
   /**
@@ -515,7 +515,7 @@ window.BusSimulator = (() => {
         shortLabel: '有空位',
         icon: dot('comfortable'),
         colorClass: 'crowd-comfortable',
-        approxRange: '尚有不少座位，可輕鬆入座'
+        approxRange: '座位充足，可輕鬆入座'
       };
     }
     if (occupancy <= 35) {

@@ -124,8 +124,116 @@ window.RoutePlanner = (() => {
     }
   }
 
-  // 計算特定路線上兩站之間的票價：優先官方真實票價；查無時改以 Haversine 里程估算（不永遠卡在「查詢中」）
-  function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null) {
+  // 座標快取：正規化站名 -> 真實座標（僅在 stops 數量變動時重建，避免重複掃描）
+  let normCoordCache = null;
+  let normCoordCacheCount = -1;
+
+  function isPlaceholderStop(s) {
+    if (!s) return true;
+    if (s.isPlaceholderCoord === true) return true;
+    const lat = Number(s.lat);
+    const lng = Number(s.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
+    if (
+      String(s.id || '').startsWith('IDX_') &&
+      Math.abs(lat - 22.6693) < 0.0002 &&
+      Math.abs(lng - 120.4862) < 0.0002
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function getNormCoordMap() {
+    const rawCount = Object.keys(stops).length;
+    if (normCoordCache && normCoordCacheCount === rawCount) return normCoordCache;
+
+    const map = new Map();
+    Object.values(stops).forEach((cand) => {
+      if (!cand || isPlaceholderStop(cand)) return;
+      const key = normalizeStopName(cand.name);
+      if (key && !map.has(key)) {
+        map.set(key, { lat: Number(cand.lat), lng: Number(cand.lng) });
+      }
+    });
+    // 僅在無站牌座標時，以屏東鄉鎮市「完全同名」作為最低優先備援（例：萬巒）
+    PT_TOWNSHIPS.forEach((tw) => {
+      const shortName = tw.name.replace(/[鄉鎮市]$/, '');
+      if (shortName && !map.has(shortName)) {
+        map.set(shortName, { lat: tw.lat, lng: tw.lng });
+      }
+    });
+
+    normCoordCache = map;
+    normCoordCacheCount = rawCount;
+    return map;
+  }
+
+  function resolveStopCoord(stopObj) {
+    if (stopObj && !isPlaceholderStop(stopObj)) {
+      return { lat: Number(stopObj.lat), lng: Number(stopObj.lng) };
+    }
+    const norm = normalizeStopName(stopObj?.name);
+    if (!norm) return null;
+    return getNormCoordMap().get(norm) || null;
+  }
+
+  /**
+   * 逐站累加真實相鄰站距並乘上道路繞行係數（依座標點密度調整，避免對已含轉折站點的路線重複放大）
+   * - 座標點 >= 5：已有足夠中間轉折站，乘上 1.05
+   * - 座標點 3～4：乘上 1.12
+   * - 座標點 <= 2（僅起訖直線備援）：乘上 1.20
+   */
+  function calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop = null, toStop = null) {
+    const hops = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
+    const stopIds = route?.directions?.[dir]?.stops || [];
+    const haversine = window.BusSimulator?.haversineMeters;
+
+    if (!haversine) {
+      return { roadKm: Math.max(1, hops * 0.6), matchedPoints: 0, isFallback: true };
+    }
+
+    let prevCoord = null;
+    let rawSumKm = 0;
+    let matchedPoints = 0;
+
+    if (stopIds.length > 0 && Number.isInteger(fromIdx) && Number.isInteger(toIdx) && toIdx > fromIdx) {
+      const end = Math.min(toIdx, stopIds.length - 1);
+      for (let i = Math.max(0, fromIdx); i <= end; i++) {
+        const sObj = stops[stopIds[i]] || (i === fromIdx ? fromStop : i === toIdx ? toStop : null);
+        const c = resolveStopCoord(sObj);
+        if (!c) continue;
+        matchedPoints++;
+        if (prevCoord) {
+          rawSumKm += haversine(prevCoord.lat, prevCoord.lng, c.lat, c.lng) / 1000;
+        }
+        prevCoord = c;
+      }
+    }
+
+    // 若中間站座標不足以構成有效距離，退回起訖兩點直線估算
+    if (matchedPoints < 2 || rawSumKm <= 0.05) {
+      const cf = resolveStopCoord(fromStop);
+      const ct = resolveStopCoord(toStop);
+      if (cf && ct) {
+        const straightKm = haversine(cf.lat, cf.lng, ct.lat, ct.lng) / 1000;
+        if (straightKm > 0.05) {
+          return { roadKm: Math.max(1, straightKm * 1.2), matchedPoints: 2, isFallback: true };
+        }
+      }
+      return { roadKm: Math.max(1, hops * 0.6), matchedPoints: 0, isFallback: true };
+    }
+
+    const detourFactor = matchedPoints >= 5 ? 1.05 : matchedPoints >= 3 ? 1.12 : 1.2;
+    return {
+      roadKm: Math.max(1, rawSumKm * detourFactor),
+      matchedPoints,
+      isFallback: false
+    };
+  }
+
+  // 計算特定路線上兩站之間的票價：優先官方真實票價；查無時改以逐站累加里程估算（不永遠卡在「查詢中」）
+  function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null, dir = 'outbound') {
     const fStop = fromStop || null;
     const tStop = toStop || null;
     const cacheKey = fStop && tStop ? getFareCacheKey(route.number, fStop.name, tStop.name) : null;
@@ -153,82 +261,40 @@ window.RoutePlanner = (() => {
       };
     }
 
-    const isDefaultCoord = (s) =>
-      !s ||
-      (Math.abs(Number(s.lat) - 22.6693) < 0.0002 && Math.abs(Number(s.lng) - 120.4862) < 0.0002);
-
-    // 若該路線的站牌尚無真實座標，改向全站庫依正規化站名尋找相同站點的真實座標（讓 1780 與 8239 共用相同距離估算）
-    const resolveCoordStop = (s) => {
-      if (s && !isDefaultCoord(s) && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))) {
-        return s;
-      }
-      const targetNorm = normalizeStopName(s?.name);
-      if (!targetNorm) return s;
-      const all = Object.values(stops);
-      for (let i = 0; i < all.length; i++) {
-        const cand = all[i];
-        if (!cand || isDefaultCoord(cand)) continue;
-        if (normalizeStopName(cand.name) === targetNorm) return cand;
-      }
-      return s;
-    };
-
-    const cf = resolveCoordStop(fStop);
-    const ct = resolveCoordStop(tStop);
-
-    // 公路客運無官方票價回傳時，改用 Haversine 里程估算（絕不用站數 × 單價亂算，也不直接退回 NT$ 23 基本起跳價）
-    const hasCoords =
-      cf &&
-      ct &&
-      !isDefaultCoord(cf) &&
-      !isDefaultCoord(ct) &&
-      Number.isFinite(Number(cf.lat)) &&
-      Number.isFinite(Number(cf.lng)) &&
-      Number.isFinite(Number(ct.lat)) &&
-      Number.isFinite(Number(ct.lng)) &&
-      (Math.abs(Number(cf.lat) - Number(ct.lat)) > 0.0005 ||
-        Math.abs(Number(cf.lng) - Number(ct.lng)) > 0.0005);
-
     const statusSuffix = isPending && !hasResolved ? '，讀取官方票價中' : '，未取得官方起訖票價';
     const base = 23;
+    const distInfo = calculateSegmentDistance(route, dir, fromIdx, toIdx, fStop, tStop);
+    const roadKm = distInfo.roadKm;
+    const extraKm = Math.max(0, roadKm - 8);
+    const full = Math.max(base, Math.round(base + extraKm * 3.1));
 
-    if (hasCoords && window.BusSimulator?.haversineMeters) {
-      const straightKm = window.BusSimulator.haversineMeters(cf.lat, cf.lng, ct.lat, ct.lng) / 1000;
-      const roadKm = Math.max(1, straightKm * 1.25);
-      const extraKm = Math.max(0, roadKm - 8);
-      const full = Math.max(base, Math.round(base + extraKm * 3.1));
-      return {
-        full,
-        half: Math.round(full / 2),
-        isEstimate: true,
-        pending: isPending && !hasResolved,
-        note: `依里程估計（約 ${roadKm.toFixed(1)} km${statusSuffix}）`
-      };
-    }
-
-    // 連同站名座標都查不到時，依站間距離統一套用相同里程公式（而非直接顯示 NT$ 23 起跳價）
-    const hopCount = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
-    const approxKm = Math.max(1, hopCount * 0.6);
-    const extraKm = Math.max(0, approxKm - 8);
-    const estFull = Math.max(base, Math.round(base + extraKm * 3.1));
     return {
-      full: estFull,
-      half: Math.round(estFull / 2),
+      full,
+      half: Math.round(full / 2),
       isEstimate: true,
       pending: isPending && !hasResolved,
-      note: `依里程估計（約 ${approxKm.toFixed(1)} km${statusSuffix}）`
+      roadKm,
+      note: `依里程估計（約 ${roadKm.toFixed(1)} km${statusSuffix}）`
     };
   }
 
-  // 計算路線中某一段的乘車分鐘數
-  function estimateRideMinutes(route, dir, fromIdx, toIdx) {
-    if (window.BusSimulator.getStopOffsetMinutes) {
-      const t0 = window.BusSimulator.getStopOffsetMinutes(route, dir, fromIdx);
-      const t1 = window.BusSimulator.getStopOffsetMinutes(route, dir, toIdx);
-      if (t1 > t0) return Math.max(2, Math.round(t1 - t0));
-    }
-    const minPerStop = route.minPerStop || (route.fareType === 'mileage' ? 2.5 : 1.7);
-    return Math.max(2, Math.round((toIdx - fromIdx) * minPerStop));
+  // 統一車程估算公式：實際里程 ÷ 合理平均車速 ＋ 每站停靠緩衝（不再受個別硬編碼 minPerStop 影響）
+  function estimateRideMinutes(route, dir, fromIdx, toIdx, fromStop = null, toStop = null) {
+    const hops = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
+    const distInfo = calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop, toStop);
+    const roadKm = distInfo.roadKm;
+
+    const num = String(route?.number || '').trim();
+    const rName = String(route?.name || '');
+    const isExpress =
+      ['9189', '9188', '9127', '9127A', '9127D', '508', '518'].includes(num) ||
+      /(快線|台灣好行)/.test(rName);
+    const isCity = route?.fareType === 'segment' || route?.tdxType === 'City';
+
+    const avgSpeedKmh = isExpress ? 36 : isCity ? 21 : 32;
+    const stopBufferMin = isExpress ? 0.25 : isCity ? 0.35 : 0.25;
+
+    return Math.max(2, Math.round((roadKm / avgSpeedKmh) * 60 + hops * stopBufferMin));
   }
 
   // 正規化站名：去除前後空白、括號備註與「預約站」等細微差異，以便跨 routes-index.json 與示範資料配對
@@ -293,8 +359,8 @@ window.RoutePlanner = (() => {
 
       const fromStopObj = stops[stopList[iFrom]] || originStop || { id: originStopId, name: originNorm };
       const toStopObj = stops[stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
-      const rideMins = estimateRideMinutes(route, dir, iFrom, iTo);
-      const fare = calculateFare(route, iFrom, iTo, fromStopObj, toStopObj);
+      const rideMins = estimateRideMinutes(route, dir, iFrom, iTo, fromStopObj, toStopObj);
+      const fare = calculateFare(route, iFrom, iTo, fromStopObj, toStopObj, dir);
 
       // 靜態優先：規劃階段不讀取即時 ETA、不呼叫 API，也不提前顯示擁擠度
       direct.push({
@@ -368,14 +434,14 @@ window.RoutePlanner = (() => {
           if (seenTransferKeys.has(key)) continue;
           seenTransferKeys.add(key);
 
-          const ride1 = estimateRideMinutes(l1.route, l1.dir, l1.iFrom, l1.t1);
-          const transferWait = 6;
-          const ride2 = estimateRideMinutes(r2, d2, t2, iTo);
           const fromStop1 = stops[l1.stopList[l1.iFrom]] || originStop || { id: originStopId, name: originNorm };
           const transferStop = stops[list2[t2]] || stops[l1.stopList[l1.t1]] || { id: tNorm, name: tNorm };
           const toStop2 = stops[list2[iTo]] || destStop || { id: destStopId, name: destNorm };
-          const fare1 = calculateFare(l1.route, l1.iFrom, l1.t1, fromStop1, transferStop);
-          const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2);
+          const ride1 = estimateRideMinutes(l1.route, l1.dir, l1.iFrom, l1.t1, fromStop1, transferStop);
+          const transferWait = 6;
+          const ride2 = estimateRideMinutes(r2, d2, t2, iTo, transferStop, toStop2);
+          const fare1 = calculateFare(l1.route, l1.iFrom, l1.t1, fromStop1, transferStop, l1.dir);
+          const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2, d2);
 
           transfers.push({
             id: `T_${l1.route.id}_${l1.dir}_${l1.iFrom}_${tNorm}_${r2.id}_${d2}_${t2}`,
@@ -423,6 +489,7 @@ window.RoutePlanner = (() => {
   return {
     planTrip,
     calculateFare,
+    calculateSegmentDistance,
     estimateRideMinutes,
     normalizeStopName,
     inferTownship,

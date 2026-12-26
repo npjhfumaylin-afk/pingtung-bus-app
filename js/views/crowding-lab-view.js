@@ -13,36 +13,97 @@ window.CrowdingLabView = (() => {
     subTab: 'crowd', // 'crowd' | 'esp32'
     selectedRouteId: '',
     selectedBusId: '',
+    routeFilterQuery: '',
     noteInput: '',
-    busFilterQuery: '',
     showAllBuses: false
   };
 
-  function getFilteredSortedBuses(buses) {
-    const q = (localState.busFilterQuery || '').trim().toLowerCase();
-    const list = (buses || []).filter((b) => {
-      if (!q) return true;
-      return (
-        String(b.routeNumber || '').toLowerCase().includes(q) ||
-        String(b.plate || '').toLowerCase().includes(q)
-      );
-    });
+  function getFilteredSortedRoutes() {
+    const q = (localState.routeFilterQuery || '').trim().toLowerCase();
+    const sorted = [...routes].sort((a, b) =>
+      String(a.number).localeCompare(String(b.number), 'zh-Hant', { numeric: true })
+    );
+    if (!q) return sorted;
+    return sorted.filter(
+      (r) =>
+        String(r.number || '').toLowerCase().includes(q) ||
+        String(r.name || '').toLowerCase().includes(q)
+    );
+  }
 
+  function renderRouteOptionsHtml(filteredRoutes) {
+    if (filteredRoutes.length === 0) {
+      return '<option value="">找不到符合篩選條件的路線</option>';
+    }
+    const placeholder = `<option value="">請選擇路線（選取後才會抓取該路線即時車輛）</option>`;
+    return (
+      placeholder +
+      filteredRoutes
+        .map(
+          (r) =>
+            `<option value="${escapeHtml(r.id)}" ${r.id === localState.selectedRouteId ? 'selected' : ''}>${escapeHtml(r.number)} 路 — ${escapeHtml(String(r.name || '').replace(/\s*⇄\s*/g, ' → '))}</option>`
+        )
+        .join('')
+    );
+  }
+
+  function getSortedRouteBuses(buses) {
     const sourceRank = (b) => (b.crowdingSource === 'crowd' || b.crowdingSource === 'esp32' ? 0 : 1);
     const levelRank = (b) => {
       const lv = window.BusSimulator.getCrowdingInfo(b.occupancy).level;
       return lv === 'crowded' ? 0 : lv === 'moderate' ? 1 : 2;
     };
 
-    return list.sort((a, b) => {
+    return [...(buses || [])].sort((a, b) => {
       const sr = sourceRank(a) - sourceRank(b);
       if (sr !== 0) return sr;
       const lr = levelRank(a) - levelRank(b);
       if (lr !== 0) return lr;
-      const rc = String(a.routeNumber || '').localeCompare(String(b.routeNumber || ''), 'zh-Hant', { numeric: true });
-      if (rc !== 0) return rc;
       return String(a.plate || '').localeCompare(String(b.plate || ''));
     });
+  }
+
+  function getVisibleReports(allReports) {
+    const list = Array.isArray(allReports) ? allReports : [];
+    if (!localState.selectedRouteId) return list;
+    const activeRoute = window.BusSimulator.getRouteById(localState.selectedRouteId);
+    if (!activeRoute) return list;
+    return list.filter(
+      (rep) => String(rep.routeNumber || '') === String(activeRoute.number || '')
+    );
+  }
+
+  function renderReportsFeedHtml(allReports) {
+    const reports = getVisibleReports(allReports);
+    const activeRoute = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
+    if (reports.length === 0) {
+      return `<div class="empty-hint" style="padding:18px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${
+        activeRoute
+          ? `目前 ${escapeHtml(activeRoute.number)} 路尚無乘客即時回報，歡迎搭車時點擊上方回報分享車內人潮！`
+          : '目前尚無乘客即時回報，歡迎搭車時點擊上方回報分享車內人潮！'
+      }</div>`;
+    }
+    return reports
+      .map((rep) => {
+        const cls =
+          rep.level === 'comfortable'
+            ? 'crowd-comfortable'
+            : rep.level === 'moderate'
+            ? 'crowd-moderate'
+            : 'crowd-crowded';
+        const icon = window.Icons.dot(rep.level);
+        return `
+          <div class="report-feed-item">
+            <div class="rf-left">
+              <span class="crowd-pill ${cls}">${icon} ${escapeHtml(rep.routeNumber)}路 (${escapeHtml(rep.plate)})</span>
+              <span class="rf-dir">${escapeHtml(rep.dirLabel || '')}</span>
+              <p class="rf-note">${escapeHtml(rep.note)}</p>
+            </div>
+            <span class="rf-time">${escapeHtml(rep.time)}</span>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   function renderBusCardsHtml(visibleBuses) {
@@ -50,10 +111,9 @@ window.CrowdingLabView = (() => {
       return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">請先於上方選擇一條公車路線，系統會即時抓取該路線的線上車輛。</div>`;
     }
     if (visibleBuses.length === 0) {
-      const q = (localState.busFilterQuery || '').trim();
       const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
       const rStatus = route ? window.BusSimulator.state.routeLiveStatus[route.number] || 'idle' : 'idle';
-      if (!q && (rStatus === 'loading' || rStatus === 'idle')) {
+      if (rStatus === 'loading' || rStatus === 'idle') {
         return `
           <div style="grid-column:1/-1;">
             <div class="inline-loading-note" role="status" style="margin-bottom:8px;"><span class="inline-spinner" aria-hidden="true"></span>正在取得 ${route ? escapeHtml(route.number) : ''} 路即時動態，請稍等…</div>
@@ -71,10 +131,10 @@ window.CrowdingLabView = (() => {
             </div>
           </div>`;
       }
-      if (!q && rStatus === 'error') {
+      if (rStatus === 'error') {
         return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;">暫未取得即時動態 <button type="button" class="loading-retry-btn" id="crowdRetryBtn" style="margin-left:6px;">重試</button></div>`;
       }
-      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">${q ? `找不到符合「${escapeHtml(q)}」的線上車輛` : '目前此路線無線上行駛車輛'}</div>`;
+      return `<div class="empty-hint" style="grid-column:1/-1;padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">此路線目前無行駛中車輛</div>`;
     }
     return visibleBuses
       .map((b) => {
@@ -147,14 +207,11 @@ window.CrowdingLabView = (() => {
   }
 
   function renderCrowdReportTabHtml() {
-    const buses = getSelectedRouteBuses();
-    const filteredBuses = getFilteredSortedBuses(buses);
-    const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
+    const buses = getSortedRouteBuses(getSelectedRouteBuses());
+    const visibleBuses = localState.showAllBuses ? buses : buses.slice(0, DEFAULT_VISIBLE_BUSES);
     const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
     const reports = window.BusSimulator.state.crowdReports;
-    const sortedRoutes = [...routes].sort((a, b) =>
-      String(a.number).localeCompare(String(b.number), 'zh-Hant', { numeric: true })
-    );
+    const filteredRoutes = getFilteredSortedRoutes();
     const activeRoute = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
     const rStatus = activeRoute ? window.BusSimulator.state.routeLiveStatus[activeRoute.number] || 'idle' : 'idle';
 
@@ -166,14 +223,13 @@ window.CrowdingLabView = (() => {
             <h3>${window.Icons.svg('edit')} 我正在搭車 — 立即回報擁擠度</h3>
           </div>
           <div class="form-row">
-            <label for="reportRouteSelect">先選擇您要查詢／搭乘的路線：</label>
+            <label for="reportRouteFilterInput">先選擇您要查詢／搭乘的路線：</label>
+            <div class="input-clear-wrap" style="margin-bottom:6px;">
+              <input id="reportRouteFilterInput" class="text-input plain" type="search" autocomplete="off" placeholder="輸入路線編號或關鍵字篩選（如 8238、509）" value="${escapeHtml(localState.routeFilterQuery)}" />
+              <button type="button" id="reportRouteFilterClearBtn" class="clear-x-btn" aria-label="清除路線篩選" title="清除" style="display:${localState.routeFilterQuery ? 'inline-flex' : 'none'};">${window.Icons.svg('x')}</button>
+            </div>
             <select id="reportRouteSelect" class="select-input">
-              <option value="">請選擇路線（選取後才會抓取該路線即時車輛）</option>
-              ${sortedRoutes
-                .map(
-                  (r) => `<option value="${escapeHtml(r.id)}" ${r.id === localState.selectedRouteId ? 'selected' : ''}>${escapeHtml(r.number)} 路 — ${escapeHtml(String(r.name || '').replace(/\s*⇄\s*/g, ' → '))}</option>`
-                )
-                .join('')}
+              ${renderRouteOptionsHtml(filteredRoutes)}
             </select>
           </div>
           <div class="form-row">
@@ -188,7 +244,7 @@ window.CrowdingLabView = (() => {
                         ? '即時車輛載入中…'
                         : rStatus === 'error'
                         ? '暫未取得即時動態'
-                        : '目前此路線無線上營運車輛'
+                        : '此路線目前無行駛中車輛'
                     }</option>`
                   : buses
                       .map((b) => {
@@ -213,7 +269,7 @@ window.CrowdingLabView = (() => {
             <button class="crowd-vote-btn vote-comfortable" data-vote="comfortable">
               <span class="vote-emoji">${window.Icons.dot('comfortable')}</span>
               <strong>有空位</strong>
-              <small>尚有不少座位，可輕鬆入座</small>
+              <small>座位充足，可輕鬆入座</small>
             </button>
             <button class="crowd-vote-btn vote-moderate" data-vote="moderate">
               <span class="vote-emoji">${window.Icons.dot('moderate')}</span>
@@ -228,54 +284,27 @@ window.CrowdingLabView = (() => {
           </div>
         </div>
 
-        <!-- 全路網各車即時擁擠總覽 -->
+        <!-- 此路線目前行駛車輛擁擠度（直接連動上方選取路線） -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>${window.Icons.svg('bus')} 全線車輛即時擁擠度一覽</h3>
-            <span class="count-badge" id="crowdBusCountBadge">${filteredBuses.length} 台</span>
-          </div>
-          <div class="form-row" style="margin-bottom:10px;">
-            <input id="crowdBusSearch" class="text-input plain" type="search" placeholder="搜尋路線編號或車牌（例如 8238、KKB）" value="${escapeHtml(localState.busFilterQuery)}" />
+            <h3>${window.Icons.svg('bus')} 此路線目前行駛車輛擁擠度</h3>
+            <span class="count-badge" id="crowdBusCountBadge">${buses.length} 台</span>
           </div>
           <div class="bus-status-grid" id="allBusCrowdGrid">
             ${renderBusCardsHtml(visibleBuses)}
           </div>
           <div id="crowdShowMoreWrap">
-            ${renderShowMoreHtml(filteredBuses.length)}
+            ${renderShowMoreHtml(buses.length)}
           </div>
         </div>
 
-        <!-- 最新群眾回報動態流 -->
+        <!-- 最新群眾回報動態流（有選路線時同步篩選該路線） -->
         <div class="panel-card">
           <div class="panel-header">
-            <h3>${window.Icons.svg('message')} 最新乘客回報紀錄</h3>
+            <h3>${window.Icons.svg('message')} ${activeRoute ? `${escapeHtml(activeRoute.number)} 路乘客回報紀錄` : '最新乘客回報紀錄'}</h3>
           </div>
           <div class="reports-feed" id="reportsFeedList">
-            ${
-              reports.length === 0
-                ? `<div class="empty-hint" style="padding:18px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.9rem;">目前尚無乘客即時回報，歡迎搭車時點擊上方回報分享車內人潮！</div>`
-                : reports
-                    .map((rep) => {
-                      const cls =
-                        rep.level === 'comfortable'
-                          ? 'crowd-comfortable'
-                          : rep.level === 'moderate'
-                          ? 'crowd-moderate'
-                          : 'crowd-crowded';
-                      const icon = window.Icons.dot(rep.level);
-                      return `
-                        <div class="report-feed-item">
-                          <div class="rf-left">
-                            <span class="crowd-pill ${cls}">${icon} ${rep.routeNumber}路 (${rep.plate})</span>
-                            <span class="rf-dir">${rep.dirLabel}</span>
-                            <p class="rf-note">${escapeHtml(rep.note)}</p>
-                          </div>
-                          <span class="rf-time">${rep.time}</span>
-                        </div>
-                      `;
-                    })
-                    .join('')
-            }
+            ${renderReportsFeedHtml(reports)}
           </div>
         </div>
       </div>
@@ -445,7 +474,37 @@ window.CrowdingLabView = (() => {
     });
 
     if (localState.subTab === 'crowd') {
+      const routeFilterInput = container.querySelector('#reportRouteFilterInput');
+      const routeFilterClearBtn = container.querySelector('#reportRouteFilterClearBtn');
       const routeSel = container.querySelector('#reportRouteSelect');
+
+      const syncRouteDropdown = () => {
+        if (!routeSel) return;
+        routeSel.innerHTML = renderRouteOptionsHtml(getFilteredSortedRoutes());
+      };
+
+      if (routeFilterInput) {
+        routeFilterInput.addEventListener('input', (e) => {
+          localState.routeFilterQuery = e.target.value;
+          if (routeFilterClearBtn) {
+            routeFilterClearBtn.style.display = localState.routeFilterQuery ? 'inline-flex' : 'none';
+          }
+          syncRouteDropdown();
+        });
+      }
+
+      if (routeFilterClearBtn) {
+        routeFilterClearBtn.addEventListener('click', () => {
+          localState.routeFilterQuery = '';
+          if (routeFilterInput) {
+            routeFilterInput.value = '';
+            routeFilterInput.focus();
+          }
+          routeFilterClearBtn.style.display = 'none';
+          syncRouteDropdown();
+        });
+      }
+
       if (routeSel) {
         routeSel.addEventListener('change', (e) => {
           localState.selectedRouteId = e.target.value;
@@ -484,15 +543,6 @@ window.CrowdingLabView = (() => {
           }
         });
       });
-
-      const searchInput = container.querySelector('#crowdBusSearch');
-      if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-          localState.busFilterQuery = e.target.value;
-          localState.showAllBuses = false;
-          updateLive(container);
-        });
-      }
 
       const showMoreWrap = container.querySelector('#crowdShowMoreWrap');
       if (showMoreWrap) {
@@ -591,9 +641,9 @@ window.CrowdingLabView = (() => {
     const badge = container.querySelector('#crowdBusCountBadge');
     const showMoreWrap = container.querySelector('#crowdShowMoreWrap');
     const busSel = container.querySelector('#reportBusSelect');
-    const buses = getSelectedRouteBuses();
-    const filteredBuses = getFilteredSortedBuses(buses);
-    const visibleBuses = localState.showAllBuses ? filteredBuses : filteredBuses.slice(0, DEFAULT_VISIBLE_BUSES);
+    const feedEl = container.querySelector('#reportsFeedList');
+    const buses = getSortedRouteBuses(getSelectedRouteBuses());
+    const visibleBuses = localState.showAllBuses ? buses : buses.slice(0, DEFAULT_VISIBLE_BUSES);
 
     if (busSel && localState.selectedRouteId) {
       const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
@@ -602,7 +652,7 @@ window.CrowdingLabView = (() => {
       const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
       busSel.innerHTML =
         buses.length === 0
-          ? `<option value="">${rStatus === 'loading' || rStatus === 'idle' ? '即時車輛載入中…' : rStatus === 'error' ? '暫未取得即時動態' : '目前此路線無線上營運車輛'}</option>`
+          ? `<option value="">${rStatus === 'loading' || rStatus === 'idle' ? '即時車輛載入中…' : rStatus === 'error' ? '暫未取得即時動態' : '此路線目前無行駛中車輛'}</option>`
           : buses
               .map((b) => {
                 const r = window.BusSimulator.getRouteById(b.routeId);
@@ -613,7 +663,7 @@ window.CrowdingLabView = (() => {
               .join('');
     }
 
-    if (badge) badge.textContent = `${filteredBuses.length} 台`;
+    if (badge) badge.textContent = `${buses.length} 台`;
     if (grid) {
       grid.innerHTML = renderBusCardsHtml(visibleBuses);
       grid.querySelector('#crowdRetryBtn')?.addEventListener('click', () => {
@@ -627,7 +677,10 @@ window.CrowdingLabView = (() => {
       });
     }
     if (showMoreWrap) {
-      showMoreWrap.innerHTML = renderShowMoreHtml(filteredBuses.length);
+      showMoreWrap.innerHTML = renderShowMoreHtml(buses.length);
+    }
+    if (feedEl) {
+      feedEl.innerHTML = renderReportsFeedHtml(window.BusSimulator.state.crowdReports);
     }
   }
 

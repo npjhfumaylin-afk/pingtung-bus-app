@@ -339,9 +339,10 @@ window.NearbyView = (() => {
               ${item.passing
                 .map((p) => {
                   const eta = p.eta;
-                  const isValidCrowd =
-                    eta && (eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown');
-                  const crowd = isValidCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+                  const isValidCrowd = window.BusSimulator.canShowCrowdingForEta
+                    ? window.BusSimulator.canShowCrowdingForEta(eta, false)
+                    : false;
+                  const crowd = isValidCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
                   return `
                     <div class="passing-bus-row" data-jump-route="${p.route.id}" data-jump-dir="${p.dir}">
                       <div class="passing-left">

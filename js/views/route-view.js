@@ -472,11 +472,10 @@ window.RouteView = (() => {
         const badgeText = isLast ? '終點站' : eta?.statusText || '--';
         const etaBadge = `<span class="${badgeCls}">${badgeText}</span>`;
 
-        const isValidEtaForCrowd =
-          !isLast &&
-          eta &&
-          (eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown');
-        const busCrowd = isValidEtaForCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const isValidEtaForCrowd = window.BusSimulator.canShowCrowdingForEta
+          ? window.BusSimulator.canShowCrowdingForEta(eta, isLast)
+          : false;
+        const busCrowd = isValidEtaForCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
 
         return `
           <div class="timeline-stop-row" style="height: ${ROW_HEIGHT}px;" data-stop-idx="${idx}">
@@ -1261,9 +1260,10 @@ window.RouteView = (() => {
         }
         const subEl = row.querySelector('.tl-stop-sub');
         if (subEl && eta) {
-          const isValidCrowd =
-            eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown';
-          const busCrowd = isValidCrowd && eta.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+          const isValidCrowd = window.BusSimulator.canShowCrowdingForEta
+            ? window.BusSimulator.canShowCrowdingForEta(eta, false)
+            : false;
+          const busCrowd = isValidCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
           const stopObj = stops[sid];
           subEl.innerHTML = `
             ${

@@ -546,6 +546,22 @@ window.BusSimulator = (() => {
   }
 
   /**
+   * 嚴格守門：唯有同時確認「有實際行駛中／已發車的來車」且狀態為正常行駛進站推估時，才允許顯示擁擠度
+   */
+  function canShowCrowdingForEta(eta, isLast = false) {
+    if (isLast || !eta) return false;
+    if (eta.stopStatus === 1 || eta.stopStatus === 2 || eta.stopStatus === 3 || eta.stopStatus === 4) return false;
+    if (eta.stopStatus !== undefined && eta.stopStatus !== null && eta.stopStatus !== 0) return false;
+    const isActiveKind =
+      eta.badgeKind === 'arriving' || eta.badgeKind === 'soon' || eta.badgeKind === 'countdown';
+    if (!isActiveKind) return false;
+    if (typeof eta.minutes !== 'number' || eta.minutes < 0 || eta.minutes >= 900) return false;
+    if (!eta.bus || !eta.bus.plate) return false;
+    if (typeof eta.bus.occupancy !== 'number') return false;
+    return true;
+  }
+
+  /**
    * 取得站牌預估到站資訊（統一支援 TDX 即時資料 / 真實時刻表 / 模擬引擎）
    * statusBadgeKind: 'arriving' | 'soon' | 'countdown' | 'clock' | 'due' | 'no_service'
    */
@@ -559,10 +575,10 @@ window.BusSimulator = (() => {
     if (state.dataMode === 'tdx') {
       const rStatus = state.routeLiveStatus[route.number] || 'idle';
       if (rStatus === 'loading') {
-        return { minutes: 999, statusText: '載入中…', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+        return { minutes: 999, statusText: '載入中…', badgeKind: 'no_service', stopStatus: null, isArriving: false, isAtStop: false, bus: null };
       }
       if (!state.tdxConfig.enabled || rStatus === 'idle') {
-        return { minutes: 999, statusText: rStatus === 'error' ? '暫未連線' : '--', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+        return { minutes: 999, statusText: rStatus === 'error' ? '暫未連線' : '--', badgeKind: 'no_service', stopStatus: null, isArriving: false, isAtStop: false, bus: null };
       }
       const tdx = lookupTdxEta(route, dir, stopObj);
       const dirActiveBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
@@ -573,57 +589,67 @@ window.BusSimulator = (() => {
       const hasOperatingBus = dirActiveBuses.length > 0;
 
       if (tdx) {
-        // 1. 有即時秒數 EstimateTime（StopStatus === 0 或無阻擋狀態）
-        if (typeof tdx.estimateSec === 'number' && tdx.stopStatus !== 2 && tdx.stopStatus !== 3 && tdx.stopStatus !== 1) {
+        // 1. 有即時秒數 EstimateTime（StopStatus === 0 且非負秒數，非阻擋狀態）
+        if (
+          typeof tdx.estimateSec === 'number' &&
+          tdx.estimateSec >= 0 &&
+          tdx.stopStatus !== 1 &&
+          tdx.stopStatus !== 2 &&
+          tdx.stopStatus !== 3 &&
+          tdx.stopStatus !== 4
+        ) {
+          const normalizedStatus = tdx.stopStatus === undefined || tdx.stopStatus === null ? 0 : tdx.stopStatus;
           if (tdx.estimateSec <= 60) {
-            return { minutes: 0, statusText: '進站中', badgeKind: 'arriving', isArriving: true, isAtStop: true, bus: matchingBus };
+            return { minutes: 0, statusText: '進站中', badgeKind: 'arriving', stopStatus: normalizedStatus, estimateSec: tdx.estimateSec, isArriving: true, isAtStop: true, bus: matchingBus };
           }
           const mins = Math.max(1, Math.round(tdx.estimateSec / 60));
           if (mins <= 3) {
-            return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'soon', isArriving: true, isAtStop: false, bus: matchingBus };
+            return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'soon', stopStatus: normalizedStatus, estimateSec: tdx.estimateSec, isArriving: true, isAtStop: false, bus: matchingBus };
           }
-          return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'countdown', isArriving: false, isAtStop: false, bus: matchingBus };
+          return { minutes: mins, statusText: `${mins} 分`, badgeKind: 'countdown', stopStatus: normalizedStatus, estimateSec: tdx.estimateSec, isArriving: false, isAtStop: false, bus: matchingBus };
         }
         // 2. StopStatus === 1（尚未發車／車已開走等下一班：優先 TDX NextBusTime，若缺則退回 TDX Schedule 下一班發車時間）
         if (tdx.stopStatus === 1) {
           const fallbackNext = tdx.nextBusTime || findNextDepartureFromSchedule(route, dir);
           if (fallbackNext) {
-            return { minutes: 90, statusText: fallbackNext, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
+            return { minutes: 90, statusText: fallbackNext, badgeKind: 'clock', stopStatus: 1, isArriving: false, isAtStop: false, bus: null };
           }
-          return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+          return { minutes: 999, statusText: '尚未發車', badgeKind: 'no_service', stopStatus: 1, isArriving: false, isAtStop: false, bus: null };
         }
         // 3. StopStatus === 3 / 4 / 2
         if (tdx.stopStatus === 3) {
-          return { minutes: 999, statusText: '末班駛離', badgeKind: 'due', isArriving: false, isAtStop: false, bus: null };
+          return { minutes: 999, statusText: '末班駛離', badgeKind: 'due', stopStatus: 3, isArriving: false, isAtStop: false, bus: null };
         }
         if (tdx.stopStatus === 4) {
           return {
             minutes: 999,
             statusText: hasOperatingBus ? '暫無資料' : '今日未營運',
             badgeKind: 'no_service',
+            stopStatus: 4,
             isArriving: false,
             isAtStop: false,
             bus: null
           };
         }
         if (tdx.stopStatus === 2) {
-          return { minutes: 999, statusText: '交管不停', badgeKind: 'due', isArriving: false, isAtStop: false, bus: null };
+          return { minutes: 999, statusText: '交管不停', badgeKind: 'due', stopStatus: 2, isArriving: false, isAtStop: false, bus: null };
         }
         if (tdx.nextBusTime) {
-          return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', isArriving: false, isAtStop: false, bus: null };
+          return { minutes: 90, statusText: tdx.nextBusTime, badgeKind: 'clock', stopStatus: tdx.stopStatus ?? null, isArriving: false, isAtStop: false, bus: null };
         }
-        return { minutes: 999, statusText: '暫無資料', badgeKind: 'no_service', isArriving: false, isAtStop: false, bus: null };
+        return { minutes: 999, statusText: '暫無資料', badgeKind: 'no_service', stopStatus: tdx.stopStatus ?? null, isArriving: false, isAtStop: false, bus: null };
       }
 
-      // 該站無對應 TDX 預估資料時，檢查同路線同方向是否已全面末班駛離，絕不使用模擬分鐘數硬填
+      // 該站無對應 TDX 預估資料時，不掛載車輛也不誤顯示擁擠度
       const allEnded = isDirectionAllLastBusLeft(route, dir);
       return {
         minutes: 999,
         statusText: allEnded ? '末班駛離' : '暫無資料',
         badgeKind: allEnded ? 'due' : 'no_service',
+        stopStatus: allEnded ? 3 : null,
         isArriving: false,
         isAtStop: false,
-        bus: allEnded ? null : matchingBus
+        bus: null
       };
     }
 
@@ -1454,6 +1480,7 @@ window.BusSimulator = (() => {
     getStopOffsetMinutes,
     getCrowdingInfo,
     estimateCrowdByContext,
+    canShowCrowdingForEta,
     getSourceBadge,
     getStopEta,
     getDisplayBuses,

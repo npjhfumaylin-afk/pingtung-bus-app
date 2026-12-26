@@ -69,8 +69,225 @@ window.PlannerView = (() => {
   const localState = {
     originId: '',
     destId: '',
-    fareMode: 'full' // 'full' 全票 | 'half' 半票/敬老愛心
+    fareMode: 'full', // 'full' 全票 | 'half' 半票/敬老愛心
+    expandedEtaKeys: {},
+    etaStates: {} // key -> { status: 'loading'|'ok'|'error', slow: false, fetchedAt: '', reqId: 0 }
   };
+
+  let currentPlanMap = new Map();
+  let etaReqSeq = 0;
+
+  function resetCardEtaStates() {
+    localState.expandedEtaKeys = {};
+    localState.etaStates = {};
+  }
+
+  function formatNowHHMM() {
+    try {
+      return new Date().toLocaleTimeString('zh-TW', {
+        timeZone: 'Asia/Taipei',
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+  }
+
+  function getCardSegments(item) {
+    if (!item) return [];
+    if (item.type === 'direct') {
+      return [
+        {
+          label: `${item.route.number} 路`,
+          route: item.route,
+          dir: item.dir,
+          fromIdx: item.fromIdx,
+          fromStop: item.fromStop
+        }
+      ];
+    }
+    if (item.type === 'transfer') {
+      return [
+        {
+          label: `第1段 ${item.leg1.route.number} 路`,
+          route: item.leg1.route,
+          dir: item.leg1.dir,
+          fromIdx: item.leg1.fromIdx,
+          fromStop: item.leg1.fromStop
+        },
+        {
+          label: `第2段 ${item.leg2.route.number} 路`,
+          route: item.leg2.route,
+          dir: item.leg2.dir,
+          fromIdx: item.leg2.fromIdx,
+          fromStop: item.leg2.fromStop
+        }
+      ];
+    }
+    return [];
+  }
+
+  function renderInlineEtaPanelHtml(item) {
+    const key = item.id;
+    if (!localState.expandedEtaKeys[key]) return '';
+    const st = localState.etaStates[key];
+    if (!st || st.status === 'loading') {
+      const msg = st?.slow ? '連線較慢，請再稍等一下…' : '到站查詢中，請稍等…';
+      return `
+        <div class="planner-inline-eta-panel" data-eta-panel-key="${escapeAttr(key)}">
+          <div class="inline-loading-note" role="status">
+            <span class="inline-spinner" aria-hidden="true"></span>${msg}
+          </div>
+          <div class="planner-eta-skel" aria-hidden="true">
+            <span class="skel-block skel-line sm skel-w-60"></span>
+            <span class="skel-block skel-line sm skel-w-40"></span>
+          </div>
+        </div>
+      `;
+    }
+    if (st.status === 'error') {
+      return `
+        <div class="planner-inline-eta-panel is-error" data-eta-panel-key="${escapeAttr(key)}">
+          <div class="planner-eta-error-row">
+            <span class="planner-eta-error-text">暫未取得即時到站</span>
+            <button type="button" class="loading-retry-btn" data-eta-action="retry" data-eta-target-key="${escapeAttr(key)}">重試</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const segments = getCardSegments(item);
+    const segRowsHtml = segments
+      .map((seg) => {
+        const eta = window.BusSimulator.getStopEta(seg.route.id, seg.dir, seg.fromIdx);
+        const badgeCls = window.AppStore.getEtaBadgeClass(eta, false);
+        const statusText = eta?.statusText || '暫無資料';
+        const canCrowd = window.BusSimulator.canShowCrowdingForEta
+          ? window.BusSimulator.canShowCrowdingForEta(eta, false)
+          : false;
+        const crowd = canCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const plateText = canCrowd && eta?.bus?.plate ? eta.bus.plate : '';
+
+        return `
+          <div class="planner-eta-seg">
+            <div class="planner-eta-seg-left">
+              <div class="planner-eta-seg-title">
+                <span class="planner-eta-seg-route">${escapeAttr(seg.label)}</span>
+                <span class="planner-eta-seg-stop">｜${escapeAttr(seg.fromStop?.name || '')}</span>
+              </div>
+              ${
+                crowd
+                  ? `<div class="planner-eta-seg-meta">
+                      <span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${escapeAttr(crowd.shortLabel)}</span>
+                      ${plateText ? `<span class="plate-tag">${escapeAttr(plateText)}</span>` : ''}
+                    </div>`
+                  : ''
+              }
+            </div>
+            <span class="${badgeCls}">${escapeAttr(statusText)}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="planner-inline-eta-panel is-ready" data-eta-panel-key="${escapeAttr(key)}">
+        <div class="planner-eta-head">
+          <span class="planner-eta-time">${window.Icons.svg('clock')} 即時到站${st.fetchedAt ? `（${escapeAttr(st.fetchedAt)}）` : ''}</span>
+          <button type="button" class="planner-eta-refresh" data-eta-action="refresh" data-eta-target-key="${escapeAttr(key)}" title="更新此方案到站時間" aria-label="更新到站時間">
+            ${window.Icons.svg('refresh-cw')} <span>更新</span>
+          </button>
+        </div>
+        <div class="planner-eta-segs">${segRowsHtml}</div>
+      </div>
+    `;
+  }
+
+  function patchInlinePanelDom(container, key) {
+    const item = currentPlanMap.get(key);
+    if (!item) return;
+    const cardEl = Array.from(container.querySelectorAll('.itinerary-card[data-card-key]')).find(
+      (el) => el.dataset.cardKey === key
+    );
+    if (!cardEl) return;
+
+    const btn = cardEl.querySelector('[data-check-eta-key]');
+    const isExpanded = Boolean(localState.expandedEtaKeys[key]);
+    if (btn) {
+      btn.classList.toggle('is-active', isExpanded);
+      btn.innerHTML = `${window.Icons.svg('clock')} <span>${isExpanded ? '收合到站' : '查到站'}</span>`;
+    }
+
+    const oldPanel = cardEl.querySelector('.planner-inline-eta-panel');
+    if (oldPanel) oldPanel.remove();
+
+    if (isExpanded) {
+      cardEl.insertAdjacentHTML('beforeend', renderInlineEtaPanelHtml(item));
+      const newPanel = cardEl.querySelector('.planner-inline-eta-panel');
+      if (newPanel) bindInlinePanelEvents(container, newPanel);
+    }
+  }
+
+  function queryCardLiveEta(container, key) {
+    const item = currentPlanMap.get(key);
+    if (!item) return;
+    const segments = getCardSegments(item);
+    if (segments.length === 0) return;
+
+    const reqId = ++etaReqSeq;
+    localState.expandedEtaKeys[key] = true;
+    localState.etaStates[key] = { status: 'loading', slow: false, fetchedAt: '', reqId };
+    patchInlinePanelDom(container, key);
+
+    let finished = false;
+    const slowTimer = setTimeout(() => {
+      if (finished) return;
+      const cur = localState.etaStates[key];
+      if (!cur || cur.reqId !== reqId) return;
+      cur.slow = true;
+      patchInlinePanelDom(container, key);
+    }, 4000);
+
+    const hardTimer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(slowTimer);
+      const cur = localState.etaStates[key];
+      if (!cur || cur.reqId !== reqId) return;
+      localState.etaStates[key] = { status: 'error', slow: false, fetchedAt: '', reqId };
+      patchInlinePanelDom(container, key);
+    }, 14500);
+
+    // 僅查詢本方案涉及的 1 條（或轉乘 2 段）路線，去重複
+    const uniqueRoutes = [];
+    const seenNums = new Set();
+    segments.forEach((seg) => {
+      if (!seg.route || !seg.route.number || seenNums.has(seg.route.number)) return;
+      seenNums.add(seg.route.number);
+      uniqueRoutes.push(seg.route);
+    });
+
+    Promise.allSettled(
+      uniqueRoutes.map((r) => window.BusSimulator.fetchSingleRouteLive(r.number, r.tdxType || 'City'))
+    ).then((results) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(slowTimer);
+      clearTimeout(hardTimer);
+      const cur = localState.etaStates[key];
+      if (!cur || cur.reqId !== reqId) return;
+      const anyOk = results.some((res) => res.status === 'fulfilled' && res.value && res.value.ok);
+      if (!anyOk) {
+        localState.etaStates[key] = { status: 'error', slow: false, fetchedAt: '', reqId };
+      } else {
+        localState.etaStates[key] = { status: 'ok', slow: false, fetchedAt: formatNowHHMM(), reqId };
+      }
+      patchInlinePanelDom(container, key);
+    });
+  }
 
   let cachedStopsList = null;
   let cachedStopsCount = -1;
@@ -329,12 +546,12 @@ window.PlannerView = (() => {
 
     bindEvents(container);
     if (ready && plan) {
-      if (window.AppStore?.ensureTdxSynced) window.AppStore.ensureTdxSynced(false);
       fetchOfficialFaresForPlan(container, plan);
     }
   }
 
   function renderResultsHtml(plan) {
+    currentPlanMap = new Map();
     if (!localState.originId || !localState.destId || !plan) {
       return `
         <div class="empty-state">
@@ -357,18 +574,13 @@ window.PlannerView = (() => {
       return `
         <div class="empty-state">
           <div class="empty-emoji">${window.Icons.svg('bus')}</div>
-          <p>目前示範路網暫無此兩站之直達或一次轉乘路線，建議先以「屏東轉運站」為樞紐查詢。</p>
+          <p>目前路網暫無此兩站之直達或一次轉乘路線，建議先以「屏東轉運站」為樞紐查詢。</p>
         </div>
       `;
     }
 
     const isHalf = localState.fareMode === 'half';
-
     let html = '';
-    const isSyncing = window.AppStore?.isTdxSyncing ? window.AppStore.isTdxSyncing() : false;
-    if (!isSyncing && !window.BusSimulator.state.tdxConfig.enabled) {
-      html += `<div class="inline-loading-row"><span class="inline-loading-note">即時班次暫未連線（下方顯示靜態路線與票價資訊） <button type="button" class="loading-retry-btn" id="plannerRetryBtn">重試</button></span></div>`;
-    }
 
     if (plan.direct.length > 0) {
       html += `
@@ -380,27 +592,32 @@ window.PlannerView = (() => {
           <div class="itinerary-list">
             ${plan.direct
               .map((item) => {
+                currentPlanMap.set(item.id, item);
                 const price = isHalf ? item.fare.half : item.fare.full;
+                const isExpanded = Boolean(localState.expandedEtaKeys[item.id]);
                 return `
-                  <div class="itinerary-card" data-jump-route="${item.route.id}" data-jump-dir="${item.dir}">
+                  <div class="itinerary-card" data-card-key="${escapeAttr(item.id)}" data-jump-route="${escapeAttr(item.route.id)}" data-jump-dir="${escapeAttr(item.dir)}">
                     <div class="it-top">
                       <div class="it-route-wrap">
-                        <div class="route-num-badge small" style="background:${item.route.color}">${item.route.number}</div>
+                        <div class="route-num-badge small" style="background:${item.route.color}">${escapeAttr(item.route.number)}</div>
                         <div>
-                          <strong>搭乘 ${item.route.number} 路（${item.route.directions[item.dir].label}）</strong>
-                          <div class="it-stops-summary">${item.fromStop.name} → ${item.toStop.name}（共 ${item.stopCount} 站）</div>
+                          <strong>搭乘 ${escapeAttr(item.route.number)} 路（${escapeAttr(item.route.directions[item.dir].label)}）</strong>
+                          <div class="it-stops-summary">${escapeAttr(item.fromStop.name)} → ${escapeAttr(item.toStop.name)}（共 ${item.stopCount} 站）</div>
                         </div>
                       </div>
                       <div class="it-price-tag">${item.fare?.isEstimate ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
                     </div>
 
-                    <div class="it-metrics">
-                      <span class="metric-chip">${item.serviceEnded ? `${window.Icons.svg('clock')} ${item.etaText || '末班駛離'}` : `${window.Icons.svg('hourglass')} 等車約 ${item.waitMins} 分`}</span>
-                      <span class="metric-chip">${window.Icons.svg('bus')} 車程約 ${item.rideMins} 分</span>
-                      <span class="metric-chip strong">${item.serviceEnded ? `車程 ${item.rideMins} 分鐘` : `${window.Icons.svg('clock')} 總計 ${item.totalMins} 分鐘抵達`}</span>
-                      <span class="crowd-pill ${item.crowding.colorClass}">${item.crowding.icon} ${item.crowding.label}</span>
+                    <div class="it-footer-row">
+                      <div class="it-metrics">
+                        <span class="metric-chip">${window.Icons.svg('bus')} 車程約 ${item.rideMins} 分</span>
+                      </div>
+                      <button type="button" class="planner-check-eta-btn ${isExpanded ? 'is-active' : ''}" data-check-eta-key="${escapeAttr(item.id)}">
+                        ${window.Icons.svg('clock')} <span>${isExpanded ? '收合到站' : '查到站'}</span>
+                      </button>
                     </div>
-                    <div class="it-fare-note">${item.fare.note}</div>
+                    <div class="it-fare-note">${escapeAttr(item.fare.note)}</div>
+                    ${renderInlineEtaPanelHtml(item)}
                   </div>
                 `;
               })
@@ -420,30 +637,37 @@ window.PlannerView = (() => {
           <div class="itinerary-list">
             ${plan.transfers
               .map((tr) => {
+                currentPlanMap.set(tr.id, tr);
                 const price = isHalf ? tr.totalFareHalf : tr.totalFareFull;
+                const isExpanded = Boolean(localState.expandedEtaKeys[tr.id]);
                 return `
-                  <div class="itinerary-card transfer-card" data-jump-route="${tr.leg1.route.id}" data-jump-dir="${tr.leg1.dir}">
+                  <div class="itinerary-card transfer-card" data-card-key="${escapeAttr(tr.id)}" data-jump-route="${escapeAttr(tr.leg1.route.id)}" data-jump-dir="${escapeAttr(tr.leg1.dir)}">
                     <div class="it-top">
                       <div class="transfer-chain">
-                        <span class="route-num-badge xs" style="background:${tr.leg1.route.color}">${tr.leg1.route.number}</span>
+                        <span class="route-num-badge xs" style="background:${tr.leg1.route.color}">${escapeAttr(tr.leg1.route.number)}</span>
                         <span class="chain-arrow">→</span>
-                        <span class="transfer-hub-pill">於 ${tr.transferStop.name} 轉乘</span>
+                        <span class="transfer-hub-pill">於 ${escapeAttr(tr.transferStop.name)} 轉乘</span>
                         <span class="chain-arrow">→</span>
-                        <span class="route-num-badge xs" style="background:${tr.leg2.route.color}">${tr.leg2.route.number}</span>
+                        <span class="route-num-badge xs" style="background:${tr.leg2.route.color}">${escapeAttr(tr.leg2.route.number)}</span>
                       </div>
                       <div class="it-price-tag">${(tr.leg1?.fare?.isEstimate || tr.leg2?.fare?.isEstimate) ? `估計 NT$ ${price}` : `NT$ ${price}`}</div>
                     </div>
 
                     <div class="transfer-legs">
-                      <div>1️⃣ 搭 <b>${tr.leg1.route.number} 路</b>：${tr.leg1.fromStop.name} → ${tr.transferStop.name}（約 ${tr.leg1.rideMins} 分｜${tr.leg1.crowding.icon} ${tr.leg1.crowding.shortLabel}）</div>
-                      <div>2️⃣ 轉 <b>${tr.leg2.route.number} 路</b>：${tr.transferStop.name} → ${tr.leg2.toStop.name}（約 ${tr.leg2.rideMins} 分）</div>
+                      <div><span class="transfer-leg-num">1</span> 搭 <b>${escapeAttr(tr.leg1.route.number)} 路</b>：${escapeAttr(tr.leg1.fromStop.name)} → ${escapeAttr(tr.transferStop.name)}（共 ${tr.leg1.stopCount} 站・約 ${tr.leg1.rideMins} 分）</div>
+                      <div><span class="transfer-leg-num">2</span> 轉 <b>${escapeAttr(tr.leg2.route.number)} 路</b>：${escapeAttr(tr.transferStop.name)} → ${escapeAttr(tr.leg2.toStop.name)}（共 ${tr.leg2.stopCount} 站・約 ${tr.leg2.rideMins} 分）</div>
                     </div>
 
-                    <div class="it-metrics">
-                      <span class="metric-chip">${tr.serviceEnded ? `${window.Icons.svg('clock')} 首班 ${tr.etaText || '末班駛離'}` : `${window.Icons.svg('hourglass')} 首班候車 ${tr.waitMins} 分`}</span>
-                      <span class="metric-chip">${window.Icons.svg('refresh-cw')} 轉乘預留 ${tr.transferWait} 分</span>
-                      <span class="metric-chip strong">${tr.serviceEnded ? `預估車程 ${tr.totalMins} 分鐘` : `${window.Icons.svg('clock')} 總計約 ${tr.totalMins} 分鐘抵達`}</span>
+                    <div class="it-footer-row">
+                      <div class="it-metrics">
+                        <span class="metric-chip">${window.Icons.svg('refresh-cw')} 轉乘預留 ${tr.transferWait} 分</span>
+                        <span class="metric-chip strong">${window.Icons.svg('clock')} 總行程約 ${tr.totalMins} 分</span>
+                      </div>
+                      <button type="button" class="planner-check-eta-btn ${isExpanded ? 'is-active' : ''}" data-check-eta-key="${escapeAttr(tr.id)}">
+                        ${window.Icons.svg('clock')} <span>${isExpanded ? '收合到站' : '查到站'}</span>
+                      </button>
                     </div>
+                    ${renderInlineEtaPanelHtml(tr)}
                   </div>
                 `;
               })
@@ -498,6 +722,7 @@ window.PlannerView = (() => {
           clearTimeout(debounceTimer);
           inputEl.value = '';
           if (onClearId) onClearId();
+          resetCardEtaStates();
           listEl.style.display = 'none';
           syncClearBtns();
           const area = container.querySelector('#plannerResultsArea');
@@ -521,8 +746,9 @@ window.PlannerView = (() => {
         onSelectId(id);
         syncClearBtns();
         if (localState.originId && localState.destId) {
+          resetCardEtaStates();
           recordRecentTrip(localState.originId, localState.destId);
-          updateLive(container);
+          runPlanSearch(container);
         }
       });
 
@@ -562,8 +788,9 @@ window.PlannerView = (() => {
       originList.style.display = 'none';
       destList.style.display = 'none';
       syncClearBtns();
+      resetCardEtaStates();
       if (localState.originId && localState.destId) {
-        updateLive(container);
+        runPlanSearch(container);
       }
     });
 
@@ -579,6 +806,7 @@ window.PlannerView = (() => {
         if (!t) return;
         localState.originId = t.from;
         localState.destId = t.to;
+        resetCardEtaStates();
         recordRecentTrip(t.from, t.to);
         render(container);
       });
@@ -597,6 +825,7 @@ window.PlannerView = (() => {
         if (!t) return;
         localState.originId = t.from;
         localState.destId = t.to;
+        resetCardEtaStates();
         recordRecentTrip(t.from, t.to);
         render(container);
       });
@@ -605,10 +834,35 @@ window.PlannerView = (() => {
     bindItineraryClicks(container);
   }
 
-  function bindItineraryClicks(container) {
-    container.querySelector('#plannerRetryBtn')?.addEventListener('click', () => {
-      if (window.AppStore.refreshTdx) window.AppStore.refreshTdx();
+  function bindInlinePanelEvents(container, panelEl) {
+    panelEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const actionBtn = e.target.closest('[data-eta-action]');
+      if (!actionBtn) return;
+      const targetKey = actionBtn.dataset.etaTargetKey;
+      if (targetKey) queryCardLiveEta(container, targetKey);
     });
+  }
+
+  function bindItineraryClicks(container) {
+    container.querySelectorAll('[data-check-eta-key]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.dataset.checkEtaKey;
+        if (!key) return;
+        if (localState.expandedEtaKeys[key]) {
+          localState.expandedEtaKeys[key] = false;
+          patchInlinePanelDom(container, key);
+        } else {
+          queryCardLiveEta(container, key);
+        }
+      });
+    });
+
+    container.querySelectorAll('.planner-inline-eta-panel').forEach((panelEl) => {
+      bindInlinePanelEvents(container, panelEl);
+    });
+
     container.querySelectorAll('.itinerary-card[data-jump-route]').forEach((card) => {
       card.addEventListener('click', () => {
         window.AppStore.navigateToRoute(card.dataset.jumpRoute, card.dataset.jumpDir, 'planner');
@@ -616,7 +870,7 @@ window.PlannerView = (() => {
     });
   }
 
-  function updateLive(container) {
+  function runPlanSearch(container) {
     const area = container.querySelector('#plannerResultsArea');
     if (!area) return;
     if (!localState.originId || !localState.destId) {
@@ -627,6 +881,15 @@ window.PlannerView = (() => {
     area.innerHTML = renderResultsHtml(plan);
     bindItineraryClicks(container);
     fetchOfficialFaresForPlan(container, plan);
+  }
+
+  function updateLive(container) {
+    // 靜態優先：背景同步事件不自動重抓 ETA 或覆寫靜態方案，僅更新已展開面板的顯示
+    Object.keys(localState.expandedEtaKeys).forEach((key) => {
+      if (localState.expandedEtaKeys[key] && localState.etaStates[key]?.status === 'ok') {
+        patchInlinePanelDom(container, key);
+      }
+    });
   }
 
   return { render, updateLive };

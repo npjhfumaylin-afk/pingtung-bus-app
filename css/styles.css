@@ -3942,3 +3942,228 @@ input[type="search"]::-webkit-search-cancel-button {
 [data-theme="dark"] .route-minimal-arrow {
   color: #A5B0AA;
 }
+
+/* =========================================================
+   起訖規劃：靜態優先 ＋ 單條「查到站」按鈕與原地展開面板
+   ========================================================= */
+
+.it-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.planner-check-eta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #1F4E4A55;
+  background: transparent;
+  color: #1F4E4A;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.planner-check-eta-btn:hover {
+  background: rgba(31, 78, 74, 0.08);
+  border-color: #1F4E4A;
+}
+
+.planner-check-eta-btn.is-active {
+  background: #1F4E4A;
+  border-color: #1F4E4A;
+  color: #FFFDF9;
+}
+
+.planner-check-eta-btn .ui-icon {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.transfer-leg-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #1F4E4A;
+  color: #FFFDF9;
+  font-size: 0.68rem;
+  font-weight: 800;
+  margin-right: 4px;
+  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-inline-eta-panel {
+  margin-top: 9px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #FAF6F0;
+  border: 1px solid #E8E0D4;
+  cursor: default;
+}
+
+.planner-eta-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.planner-eta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.planner-eta-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #6B6258;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-eta-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #D8CFC2;
+  background: #FFFDF9;
+  color: #1F4E4A;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.planner-eta-refresh .ui-icon {
+  width: 0.9em;
+  height: 0.9em;
+}
+
+.planner-eta-segs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.planner-eta-seg {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: #FFFDF9;
+  border: 1px solid #E8E0D4;
+}
+
+.planner-eta-seg-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.planner-eta-seg-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planner-eta-seg-stop {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.planner-eta-seg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.planner-eta-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.planner-eta-error-text {
+  font-size: 0.76rem;
+  color: #8A5A46;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .planner-check-eta-btn {
+  border-color: rgba(110, 186, 178, 0.45);
+  color: #A9D6CF;
+}
+
+[data-theme="dark"] .planner-check-eta-btn:hover {
+  background: rgba(110, 186, 178, 0.14);
+  border-color: #6EBAB2;
+}
+
+[data-theme="dark"] .planner-check-eta-btn.is-active {
+  background: #2C645E;
+  border-color: #6EBAB2;
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .transfer-leg-num {
+  background: #2C645E;
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .planner-inline-eta-panel {
+  background: #151E1C;
+  border-color: #2B3B36;
+}
+
+[data-theme="dark"] .planner-eta-time {
+  color: #A5B0AA;
+}
+
+[data-theme="dark"] .planner-eta-refresh {
+  background: #1B2522;
+  border-color: #2B3B36;
+  color: #A9D6CF;
+}
+
+[data-theme="dark"] .planner-eta-seg {
+  background: #1B2522;
+  border-color: #2B3B36;
+}
+
+[data-theme="dark"] .planner-eta-seg-title {
+  color: #EFEAE0;
+}
+
+[data-theme="dark"] .planner-eta-seg-stop {
+  color: #A5B0AA;
+}
+
+[data-theme="dark"] .planner-eta-error-text {
+  color: #E4A288;
+}

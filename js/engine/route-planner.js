@@ -293,18 +293,12 @@ window.RoutePlanner = (() => {
 
       const fromStopObj = stops[stopList[iFrom]] || originStop || { id: originStopId, name: originNorm };
       const toStopObj = stops[stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
-      const eta = window.BusSimulator.getStopEta(route.id, dir, iFrom);
-      const serviceEnded = !eta || eta.minutes >= 900;
-      const waitMins = serviceEnded ? 0 : eta.minutes;
       const rideMins = estimateRideMinutes(route, dir, iFrom, iTo);
       const fare = calculateFare(route, iFrom, iTo, fromStopObj, toStopObj);
-      const crowding = eta?.bus
-        ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy)
-        : window.BusSimulator.estimateCrowdByContext
-        ? window.BusSimulator.estimateCrowdByContext(route.number, route.name)
-        : window.BusSimulator.getCrowdingInfo(15);
 
+      // 靜態優先：規劃階段不讀取即時 ETA、不呼叫 API，也不提前顯示擁擠度
       direct.push({
+        id: `D_${route.id}_${dir}_${iFrom}_${iTo}`,
         type: 'direct',
         route,
         dir,
@@ -313,20 +307,14 @@ window.RoutePlanner = (() => {
         fromIdx: iFrom,
         toIdx: iTo,
         stopCount: iTo - iFrom,
-        waitMins,
         rideMins,
-        serviceEnded,
-        etaText: eta?.statusText || '',
-        totalMins: waitMins + rideMins,
-        fare,
-        eta,
-        crowding
+        totalMins: rideMins,
+        fare
       });
     });
 
     direct.sort((a, b) => {
-      if (a.serviceEnded !== b.serviceEnded) return a.serviceEnded ? 1 : -1;
-      if (a.totalMins !== b.totalMins) return a.totalMins - b.totalMins;
+      if (a.rideMins !== b.rideMins) return a.rideMins - b.rideMins;
       if (a.stopCount !== b.stopCount) return a.stopCount - b.stopCount;
       return String(a.route.number).localeCompare(String(b.route.number), 'zh-Hant', { numeric: true });
     });
@@ -340,10 +328,6 @@ window.RoutePlanner = (() => {
       if (iFrom === -1) iFrom = normList.indexOf(originNorm);
       if (iFrom === -1) return;
 
-      const eta1 = window.BusSimulator.getStopEta(route.id, dir, iFrom);
-      const serviceEnded = !eta1 || eta1.minutes >= 900;
-      const wait1 = serviceEnded ? 0 : eta1.minutes;
-
       for (let t1 = iFrom + 1; t1 < stopList.length; t1++) {
         const tNorm = normList[t1];
         if (!tNorm || tNorm === originNorm || tNorm === destNorm) continue;
@@ -352,9 +336,9 @@ window.RoutePlanner = (() => {
           bucket = [];
           reachableFromOrigin.set(tNorm, bucket);
         }
-        // 每條轉乘站最多保留 3 條最快第一段路線，避免組合爆炸
+        // 每條轉乘站最多保留 3 條第一段路線，避免組合爆炸
         if (bucket.length < 3 && !bucket.some((x) => x.route.id === route.id)) {
-          bucket.push({ route, dir, stopList, iFrom, t1, tNorm, eta1, serviceEnded, wait1 });
+          bucket.push({ route, dir, stopList, iFrom, t1, tNorm });
         }
       }
     });
@@ -394,37 +378,33 @@ window.RoutePlanner = (() => {
           const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2);
 
           transfers.push({
+            id: `T_${l1.route.id}_${l1.dir}_${l1.iFrom}_${tNorm}_${r2.id}_${d2}_${t2}`,
             type: 'transfer',
             leg1: {
               route: l1.route,
               dir: l1.dir,
               fromStop: fromStop1,
               toStop: transferStop,
+              fromIdx: l1.iFrom,
+              toIdx: l1.t1,
               stopCount: l1.t1 - l1.iFrom,
               rideMins: ride1,
-              fare: fare1,
-              eta: l1.eta1,
-              crowding: l1.eta1?.bus
-                ? window.BusSimulator.getCrowdingInfo(l1.eta1.bus.occupancy)
-                : window.BusSimulator.estimateCrowdByContext
-                ? window.BusSimulator.estimateCrowdByContext(l1.route.number, l1.route.name)
-                : window.BusSimulator.getCrowdingInfo(14)
+              fare: fare1
             },
             leg2: {
               route: r2,
               dir: d2,
               fromStop: transferStop,
               toStop: toStop2,
+              fromIdx: t2,
+              toIdx: iTo,
               stopCount: iTo - t2,
               rideMins: ride2,
               fare: fare2
             },
             transferStop,
-            waitMins: l1.wait1,
-            serviceEnded: l1.serviceEnded,
-            etaText: l1.eta1?.statusText || '',
             transferWait,
-            totalMins: l1.wait1 + ride1 + transferWait + ride2,
+            totalMins: ride1 + transferWait + ride2,
             totalFareFull: fare1.full + fare2.full,
             totalFareHalf: fare1.half + fare2.half
           });
@@ -432,7 +412,7 @@ window.RoutePlanner = (() => {
       }
     });
 
-    transfers.sort((a, b) => (a.serviceEnded === b.serviceEnded ? a.totalMins - b.totalMins : a.serviceEnded ? 1 : -1));
+    transfers.sort((a, b) => a.totalMins - b.totalMins);
 
     return {
       direct,

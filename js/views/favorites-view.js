@@ -85,7 +85,10 @@ window.FavoritesView = (() => {
         if (!route || !stop) return '';
         const idx = route.directions[item.dir].stops.indexOf(item.stopId);
         const eta = window.BusSimulator.getStopEta(route.id, item.dir, idx);
-        const crowd = eta?.bus ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const canShow = window.BusSimulator.canShowCrowdingForEta
+          ? window.BusSimulator.canShowCrowdingForEta(eta, false)
+          : false;
+        const crowd = canShow ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
 
         return `
           <div class="fav-item-row" data-jump-route="${route.id}" data-jump-dir="${item.dir}">
@@ -121,7 +124,9 @@ window.FavoritesView = (() => {
         if (!route) return '';
         const activeBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === rid);
         const sampleBus = activeBuses[0];
-        const crowd = sampleBus ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy) : null;
+        const crowd = sampleBus && sampleBus.plate && sampleBus.isFreshOperating !== false
+          ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy)
+          : null;
 
         return `
           <div class="fav-item-row" data-jump-route="${route.id}" data-jump-dir="outbound">

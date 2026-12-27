@@ -178,41 +178,135 @@ window.RoutePlanner = (() => {
     return getNormCoordMap().get(norm) || null;
   }
 
-  /**
-   * 逐站累加真實相鄰站距並乘上道路繞行係數（依座標點密度調整，避免對已含轉折站點的路線重複放大）
-   * - 座標點 >= 5：已有足夠中間轉折站，乘上 1.05
-   * - 座標點 3～4：乘上 1.12
-   * - 座標點 <= 2（僅起訖直線備援）：乘上 1.20
-   */
-  function calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop = null, toStop = null) {
-    const hops = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
-    const stopIds = route?.directions?.[dir]?.stops || [];
+  // 單次建立之全縣路網索引快取（Prefix Sum 累積距離 ＋ 站名反向索引 ＋ 查詢結果快取）
+  let plannerIndexCache = null;
+  let plannerIndexSig = '';
+  const tripResultCache = new Map();
+  const MAX_TRIP_CACHE = 40;
+
+  function getIndexSignature() {
+    return `${routes.length}|${Object.keys(stops).length}`;
+  }
+
+  function buildPlannerIndex() {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const haversine = window.BusSimulator?.haversineMeters;
+    const coordMap = getNormCoordMap();
+    const routeDirs = [];
+    const stopToRouteDirs = new Map(); // normName -> Array<{ rd, idx }>
 
-    if (!haversine) {
-      return { roadKm: Math.max(1, hops * 0.6), matchedPoints: 0, isFallback: true };
-    }
+    const resolveCachedCoord = (sObj, norm) => {
+      if (sObj && !isPlaceholderStop(sObj)) {
+        return { lat: Number(sObj.lat), lng: Number(sObj.lng) };
+      }
+      if (!norm) return null;
+      return coordMap.get(norm) || null;
+    };
 
-    let prevCoord = null;
-    let rawSumKm = 0;
-    let matchedPoints = 0;
+    routes.forEach((route) => {
+      ['outbound', 'inbound'].forEach((dir) => {
+        const stopList = route.directions?.[dir]?.stops || [];
+        const len = stopList.length;
+        if (len < 2) return;
 
-    if (stopIds.length > 0 && Number.isInteger(fromIdx) && Number.isInteger(toIdx) && toIdx > fromIdx) {
-      const end = Math.min(toIdx, stopIds.length - 1);
-      for (let i = Math.max(0, fromIdx); i <= end; i++) {
-        const sObj = stops[stopIds[i]] || (i === fromIdx ? fromStop : i === toIdx ? toStop : null);
-        const c = resolveStopCoord(sObj);
-        if (!c) continue;
-        matchedPoints++;
-        if (prevCoord) {
-          rawSumKm += haversine(prevCoord.lat, prevCoord.lng, c.lat, c.lng) / 1000;
+        const normList = new Array(len);
+        const firstIdxByNorm = new Map();
+        const lastIdxByNorm = new Map();
+        const rawCumDist = new Float64Array(len);
+        const cumPts = new Uint16Array(len);
+
+        let prevCoord = null;
+        let runningKm = 0;
+        let ptCount = 0;
+
+        for (let i = 0; i < len; i++) {
+          const sid = stopList[i];
+          const sObj = stops[sid];
+          const norm = normalizeStopName(sObj?.name || sid);
+          normList[i] = norm;
+
+          if (norm) {
+            if (!firstIdxByNorm.has(norm)) firstIdxByNorm.set(norm, i);
+            lastIdxByNorm.set(norm, i);
+          }
+
+          const c = resolveCachedCoord(sObj, norm);
+          if (c) {
+            ptCount++;
+            if (prevCoord && haversine) {
+              runningKm += haversine(prevCoord.lat, prevCoord.lng, c.lat, c.lng) / 1000;
+            }
+            prevCoord = c;
+          }
+          rawCumDist[i] = runningKm;
+          cumPts[i] = ptCount;
         }
-        prevCoord = c;
+
+        // 依該方向座標密度決定單次烘焙的道路繞行係數（避免轉乘迴圈重複計算）
+        const detourFactor = ptCount >= 5 ? 1.05 : ptCount >= 3 ? 1.12 : 1.2;
+        const cumDist = new Float64Array(len);
+        for (let i = 0; i < len; i++) {
+          cumDist[i] = rawCumDist[i] * detourFactor;
+        }
+
+        const rd = {
+          route,
+          dir,
+          stopList,
+          normList,
+          cumDist,
+          cumPts,
+          firstIdxByNorm,
+          lastIdxByNorm,
+          detourFactor
+        };
+        routeDirs.push(rd);
+
+        // 反向索引：每個正規化站名記錄有經過的路線方向（同方向重複繞行站僅記最早站序）
+        firstIdxByNorm.forEach((idx, norm) => {
+          let bucket = stopToRouteDirs.get(norm);
+          if (!bucket) {
+            bucket = [];
+            stopToRouteDirs.set(norm, bucket);
+          }
+          bucket.push({ rd, idx });
+        });
+      });
+    });
+
+    const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return { routeDirs, stopToRouteDirs, coordMap, buildMs: t1 - t0 };
+  }
+
+  function getPlannerIndex() {
+    const sig = getIndexSignature();
+    if (plannerIndexCache && plannerIndexSig === sig) {
+      return { index: plannerIndexCache, buildMs: 0 };
+    }
+    plannerIndexCache = buildPlannerIndex();
+    plannerIndexSig = sig;
+    tripResultCache.clear();
+    return { index: plannerIndexCache, buildMs: plannerIndexCache.buildMs };
+  }
+
+  /**
+   * O(1) 前綴和站距查詢：直接以 cumDist[toIdx] - cumDist[fromIdx] 取得，不再重複跑 Haversine
+   */
+  function getSegmentDistanceFast(rd, fromIdx, toIdx, fromStop = null, toStop = null) {
+    const hops = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
+    if (rd && Number.isInteger(fromIdx) && Number.isInteger(toIdx) && toIdx > fromIdx) {
+      const end = Math.min(toIdx, rd.cumDist.length - 1);
+      const start = Math.max(0, fromIdx);
+      const segPts = rd.cumPts[end] - (start > 0 ? rd.cumPts[start - 1] : 0);
+      const deltaKm = rd.cumDist[end] - rd.cumDist[start];
+      if (segPts >= 2 && deltaKm > 0.05) {
+        return { roadKm: Math.max(1, deltaKm), matchedPoints: segPts, isFallback: false };
       }
     }
 
-    // 若中間站座標不足以構成有效距離，退回起訖兩點直線估算
-    if (matchedPoints < 2 || rawSumKm <= 0.05) {
+    // 僅在該區段座標點不足時才退回單次起訖直線估算
+    const haversine = window.BusSimulator?.haversineMeters;
+    if (haversine) {
       const cf = resolveStopCoord(fromStop);
       const ct = resolveStopCoord(toStop);
       if (cf && ct) {
@@ -221,19 +315,21 @@ window.RoutePlanner = (() => {
           return { roadKm: Math.max(1, straightKm * 1.2), matchedPoints: 2, isFallback: true };
         }
       }
-      return { roadKm: Math.max(1, hops * 0.6), matchedPoints: 0, isFallback: true };
     }
-
-    const detourFactor = matchedPoints >= 5 ? 1.05 : matchedPoints >= 3 ? 1.12 : 1.2;
-    return {
-      roadKm: Math.max(1, rawSumKm * detourFactor),
-      matchedPoints,
-      isFallback: false
-    };
+    return { roadKm: Math.max(1, hops * 0.6), matchedPoints: 0, isFallback: true };
   }
 
-  // 計算特定路線上兩站之間的票價：優先官方真實票價；查無時改以逐站累加里程估算（不永遠卡在「查詢中」）
-  function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null, dir = 'outbound') {
+  /**
+   * 兼容外部呼叫的單段距離函式（優先使用前綴和快取 O(1) 查詢）
+   */
+  function calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop = null, toStop = null) {
+    const { index } = getPlannerIndex();
+    const rd = index.routeDirs.find((x) => x.route.id === route?.id && x.dir === dir) || null;
+    return getSegmentDistanceFast(rd, fromIdx, toIdx, fromStop, toStop);
+  }
+
+  // 計算特定路線上兩站之間的票價：優先官方真實票價；查無時改以 O(1) 前綴和里程估算
+  function calculateFare(route, fromIdx, toIdx, fromStop = null, toStop = null, dir = 'outbound', precomputedRoadKm = null) {
     const fStop = fromStop || null;
     const tStop = toStop || null;
     const cacheKey = fStop && tStop ? getFareCacheKey(route.number, fStop.name, tStop.name) : null;
@@ -263,8 +359,10 @@ window.RoutePlanner = (() => {
 
     const statusSuffix = isPending && !hasResolved ? '，讀取官方票價中' : '，未取得官方起訖票價';
     const base = 23;
-    const distInfo = calculateSegmentDistance(route, dir, fromIdx, toIdx, fStop, tStop);
-    const roadKm = distInfo.roadKm;
+    const roadKm =
+      typeof precomputedRoadKm === 'number'
+        ? precomputedRoadKm
+        : calculateSegmentDistance(route, dir, fromIdx, toIdx, fStop, tStop).roadKm;
     const extraKm = Math.max(0, roadKm - 8);
     const full = Math.max(base, Math.round(base + extraKm * 3.1));
 
@@ -279,10 +377,12 @@ window.RoutePlanner = (() => {
   }
 
   // 統一車程估算公式：實際里程 ÷ 合理平均車速 ＋ 每站停靠緩衝（不再受個別硬編碼 minPerStop 影響）
-  function estimateRideMinutes(route, dir, fromIdx, toIdx, fromStop = null, toStop = null) {
+  function estimateRideMinutes(route, dir, fromIdx, toIdx, fromStop = null, toStop = null, precomputedRoadKm = null) {
     const hops = Math.max(1, Math.abs((toIdx || 0) - (fromIdx || 0)));
-    const distInfo = calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop, toStop);
-    const roadKm = distInfo.roadKm;
+    const roadKm =
+      typeof precomputedRoadKm === 'number'
+        ? precomputedRoadKm
+        : calculateSegmentDistance(route, dir, fromIdx, toIdx, fromStop, toStop).roadKm;
 
     const num = String(route?.number || '').trim();
     const rName = String(route?.name || '');
@@ -309,10 +409,19 @@ window.RoutePlanner = (() => {
     return cleaned || raw;
   }
 
-  // 規劃起訖點：先找所有直達車（含 routes-index.json 全縣路線），再以索引快速搜尋一次轉乘方案
-  function planTrip(originStopId, destStopId) {
+  function invalidateTripCache() {
+    tripResultCache.clear();
+  }
+
+  // 規劃起訖點：反向索引 O(1) 直達搜尋 ＋ Prefix Sum O(1) 距離 ＋ 轉乘剪枝 ＋ 結果快取
+  function planTrip(originStopId, destStopId, options = {}) {
+    const nowFn = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const tStart = nowFn();
+    const includeTransfersMode = options.includeTransfers ?? 'auto'; // 'auto' | true | false
+    const bypassCache = Boolean(options.bypassCache);
+
     if (!originStopId || !destStopId || originStopId === destStopId) {
-      return { direct: [], transfers: [] };
+      return { direct: [], transfers: [], hasDeferredTransfers: false, timings: { calcMs: 0, indexBuildMs: 0, directMs: 0, transferMs: 0, cacheHit: true } };
     }
 
     const originStop = stops[originStopId];
@@ -320,54 +429,45 @@ window.RoutePlanner = (() => {
     const originNorm = normalizeStopName(originStop?.name || originStopId);
     const destNorm = normalizeStopName(destStop?.name || destStopId);
     if (!originNorm || !destNorm || originNorm === destNorm) {
-      return { direct: [], transfers: [] };
+      return { direct: [], transfers: [], hasDeferredTransfers: false, timings: { calcMs: 0, indexBuildMs: 0, directMs: 0, transferMs: 0, cacheHit: true } };
     }
 
+    const { index, buildMs: indexBuildMs } = getPlannerIndex();
+    const cacheKey = `${originNorm}|${destNorm}|${includeTransfersMode}`;
+    if (!bypassCache && tripResultCache.has(cacheKey)) {
+      const cached = tripResultCache.get(cacheKey);
+      return {
+        ...cached,
+        timings: { calcMs: nowFn() - tStart, indexBuildMs: 0, directMs: 0, transferMs: 0, cacheHit: true }
+      };
+    }
+
+    const tDirectStart = nowFn();
     const direct = [];
-    const transfers = [];
     const seenDirectKeys = new Set();
+    const originEntries = index.stopToRouteDirs.get(originNorm) || [];
 
-    // 預先計算各路線方向的正規化站名表，避免重複計算
-    const routeDirCache = [];
-    routes.forEach((route) => {
-      ['outbound', 'inbound'].forEach((dir) => {
-        const stopList = route.directions?.[dir]?.stops || [];
-        if (stopList.length < 2) return;
-        const normList = stopList.map((sid) => normalizeStopName(stops[sid]?.name || sid));
-        routeDirCache.push({ route, dir, stopList, normList });
-      });
-    });
+    // 1. 以反向索引搜尋直達路線（僅走訪有經過起點的路線）
+    for (let e = 0; e < originEntries.length; e++) {
+      const { rd, idx: iFrom } = originEntries[e];
+      const iTo = rd.lastIdxByNorm.get(destNorm);
+      if (iTo === undefined || iTo <= iFrom) continue;
 
-    // 1. 搜尋所有直達路線（終點站序 > 起點站序，全部列出不截斷）
-    routeDirCache.forEach(({ route, dir, stopList, normList }) => {
-      let iFrom = stopList.indexOf(originStopId);
-      if (iFrom === -1) iFrom = normList.indexOf(originNorm);
-      if (iFrom === -1) return;
-
-      let iTo = -1;
-      for (let i = iFrom + 1; i < stopList.length; i++) {
-        if (stopList[i] === destStopId || normList[i] === destNorm) {
-          iTo = i;
-          break;
-        }
-      }
-      if (iTo === -1) return;
-
-      const directKey = `${route.id}_${dir}`;
-      if (seenDirectKeys.has(directKey)) return;
+      const directKey = `${rd.route.id}_${rd.dir}`;
+      if (seenDirectKeys.has(directKey)) continue;
       seenDirectKeys.add(directKey);
 
-      const fromStopObj = stops[stopList[iFrom]] || originStop || { id: originStopId, name: originNorm };
-      const toStopObj = stops[stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
-      const rideMins = estimateRideMinutes(route, dir, iFrom, iTo, fromStopObj, toStopObj);
-      const fare = calculateFare(route, iFrom, iTo, fromStopObj, toStopObj, dir);
+      const fromStopObj = stops[rd.stopList[iFrom]] || originStop || { id: originStopId, name: originNorm };
+      const toStopObj = stops[rd.stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
+      const segDist = getSegmentDistanceFast(rd, iFrom, iTo, fromStopObj, toStopObj);
+      const rideMins = estimateRideMinutes(rd.route, rd.dir, iFrom, iTo, fromStopObj, toStopObj, segDist.roadKm);
+      const fare = calculateFare(rd.route, iFrom, iTo, fromStopObj, toStopObj, rd.dir, segDist.roadKm);
 
-      // 靜態優先：規劃階段不讀取即時 ETA、不呼叫 API，也不提前顯示擁擠度
       direct.push({
-        id: `D_${route.id}_${dir}_${iFrom}_${iTo}`,
+        id: `D_${rd.route.id}_${rd.dir}_${iFrom}_${iTo}`,
         type: 'direct',
-        route,
-        dir,
+        route: rd.route,
+        dir: rd.dir,
         fromStop: fromStopObj,
         toStop: toStopObj,
         fromIdx: iFrom,
@@ -377,83 +477,128 @@ window.RoutePlanner = (() => {
         totalMins: rideMins,
         fare
       });
-    });
+    }
 
     direct.sort((a, b) => {
       if (a.rideMins !== b.rideMins) return a.rideMins - b.rideMins;
       if (a.stopCount !== b.stopCount) return a.stopCount - b.stopCount;
       return String(a.route.number).localeCompare(String(b.route.number), 'zh-Hant', { numeric: true });
     });
+    const directMs = nowFn() - tDirectStart;
 
-    // 2. 以反向索引快速搜尋全縣一次轉乘方案
+    // 若已有直達且呼叫端為 'auto' 模式，延後計算一次轉乘，讓直達結果立刻呈現
+    const shouldComputeTransfers =
+      includeTransfersMode === true || (includeTransfersMode === 'auto' && direct.length === 0);
+
+    if (!shouldComputeTransfers) {
+      const result = {
+        direct,
+        transfers: [],
+        hasDeferredTransfers: direct.length > 0 && includeTransfersMode !== false
+      };
+      if (tripResultCache.size >= MAX_TRIP_CACHE) {
+        const oldestKey = tripResultCache.keys().next().value;
+        tripResultCache.delete(oldestKey);
+      }
+      tripResultCache.set(cacheKey, result);
+      return {
+        ...result,
+        timings: { calcMs: nowFn() - tStart, indexBuildMs, directMs, transferMs: 0, cacheHit: false }
+      };
+    }
+
+    // 2. 反向索引＋距離剪枝＋Prefix Sum 搜尋一次轉乘方案
+    const tTransferStart = nowFn();
+    const transfers = [];
     const directRouteIds = new Set(direct.map((d) => d.route.id));
-    const reachableFromOrigin = new Map(); // transferNorm -> Array<leg1Info>
+    const reachableFromOrigin = new Map(); // transferNorm -> Array<leg1>
+    const haversine = window.BusSimulator?.haversineMeters;
+    const oCoord = resolveStopCoord(originStop);
+    const dCoord = resolveStopCoord(destStop);
+    const straightOD =
+      haversine && oCoord && dCoord
+        ? haversine(oCoord.lat, oCoord.lng, dCoord.lat, dCoord.lng) / 1000
+        : null;
+    const maxDetourKm = straightOD !== null ? Math.max(straightOD * 2.1, straightOD + 8) : null;
 
-    routeDirCache.forEach(({ route, dir, stopList, normList }) => {
-      let iFrom = stopList.indexOf(originStopId);
-      if (iFrom === -1) iFrom = normList.indexOf(originNorm);
-      if (iFrom === -1) return;
-
-      for (let t1 = iFrom + 1; t1 < stopList.length; t1++) {
+    for (let e = 0; e < originEntries.length; e++) {
+      const { rd, idx: iFrom } = originEntries[e];
+      const normList = rd.normList;
+      for (let t1 = iFrom + 1; t1 < normList.length; t1++) {
         const tNorm = normList[t1];
         if (!tNorm || tNorm === originNorm || tNorm === destNorm) continue;
+
         let bucket = reachableFromOrigin.get(tNorm);
         if (!bucket) {
           bucket = [];
           reachableFromOrigin.set(tNorm, bucket);
         }
-        // 每條轉乘站最多保留 3 條第一段路線，避免組合爆炸
-        if (bucket.length < 3 && !bucket.some((x) => x.route.id === route.id)) {
-          bucket.push({ route, dir, stopList, iFrom, t1, tNorm });
+        // 每條轉乘站最多保留 3 條合理的第一段路線
+        if (bucket.length < 3 && !bucket.some((x) => x.rd.route.id === rd.route.id)) {
+          bucket.push({ rd, iFrom, t1, tNorm, leg1Stops: t1 - iFrom });
         }
       }
-    });
+    }
 
+    const destEntries = index.stopToRouteDirs.get(destNorm) || [];
     const seenTransferKeys = new Set();
-    routeDirCache.forEach(({ route: r2, dir: d2, stopList: list2, normList: norm2 }) => {
-      let iTo = -1;
-      for (let i = list2.length - 1; i > 0; i--) {
-        if (list2[i] === destStopId || norm2[i] === destNorm) {
-          iTo = i;
-          break;
-        }
-      }
-      if (iTo === -1) return;
+
+    for (let e2 = 0; e2 < destEntries.length; e2++) {
+      const { rd: rd2 } = destEntries[e2];
+      const iTo = rd2.lastIdxByNorm.get(destNorm);
+      if (iTo === undefined || iTo <= 0) continue;
+      const r2 = rd2.route;
+      const d2 = rd2.dir;
+      const norm2 = rd2.normList;
 
       for (let t2 = 0; t2 < iTo; t2++) {
         const tNorm = norm2[t2];
         const leg1List = reachableFromOrigin.get(tNorm);
         if (!leg1List) continue;
 
+        // 幾何剪枝：忽略明顯繞遠路（> 直線距離 2.1 倍且多出 > 8km）的轉乘站
+        if (maxDetourKm !== null && haversine) {
+          const tCoord = index.coordMap.get(tNorm);
+          if (tCoord) {
+            const detourKm =
+              haversine(oCoord.lat, oCoord.lng, tCoord.lat, tCoord.lng) / 1000 +
+              haversine(tCoord.lat, tCoord.lng, dCoord.lat, dCoord.lng) / 1000;
+            if (detourKm > maxDetourKm) continue;
+          }
+        }
+
+        const transferStop = stops[rd2.stopList[t2]] || { id: tNorm, name: tNorm };
+        const toStop2 = stops[rd2.stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
+        const seg2Dist = getSegmentDistanceFast(rd2, t2, iTo, transferStop, toStop2);
+        const ride2 = estimateRideMinutes(r2, d2, t2, iTo, transferStop, toStop2, seg2Dist.roadKm);
+        const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2, d2, seg2Dist.roadKm);
+
         for (let k = 0; k < leg1List.length; k++) {
           const l1 = leg1List[k];
-          if (l1.route.id === r2.id) continue;
-          if (directRouteIds.has(l1.route.id) && directRouteIds.has(r2.id)) continue;
+          if (l1.rd.route.id === r2.id) continue;
+          if (directRouteIds.has(l1.rd.route.id) && directRouteIds.has(r2.id)) continue;
 
-          const key = `${l1.route.id}_${tNorm}_${r2.id}`;
+          const key = `${l1.rd.route.id}_${tNorm}_${r2.id}`;
           if (seenTransferKeys.has(key)) continue;
           seenTransferKeys.add(key);
 
-          const fromStop1 = stops[l1.stopList[l1.iFrom]] || originStop || { id: originStopId, name: originNorm };
-          const transferStop = stops[list2[t2]] || stops[l1.stopList[l1.t1]] || { id: tNorm, name: tNorm };
-          const toStop2 = stops[list2[iTo]] || destStop || { id: destStopId, name: destNorm };
-          const ride1 = estimateRideMinutes(l1.route, l1.dir, l1.iFrom, l1.t1, fromStop1, transferStop);
+          const fromStop1 = stops[l1.rd.stopList[l1.iFrom]] || originStop || { id: originStopId, name: originNorm };
+          const seg1Dist = getSegmentDistanceFast(l1.rd, l1.iFrom, l1.t1, fromStop1, transferStop);
+          const ride1 = estimateRideMinutes(l1.rd.route, l1.rd.dir, l1.iFrom, l1.t1, fromStop1, transferStop, seg1Dist.roadKm);
+          const fare1 = calculateFare(l1.rd.route, l1.iFrom, l1.t1, fromStop1, transferStop, l1.rd.dir, seg1Dist.roadKm);
           const transferWait = 6;
-          const ride2 = estimateRideMinutes(r2, d2, t2, iTo, transferStop, toStop2);
-          const fare1 = calculateFare(l1.route, l1.iFrom, l1.t1, fromStop1, transferStop, l1.dir);
-          const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2, d2);
 
           transfers.push({
-            id: `T_${l1.route.id}_${l1.dir}_${l1.iFrom}_${tNorm}_${r2.id}_${d2}_${t2}`,
+            id: `T_${l1.rd.route.id}_${l1.rd.dir}_${l1.iFrom}_${tNorm}_${r2.id}_${d2}_${t2}`,
             type: 'transfer',
             leg1: {
-              route: l1.route,
-              dir: l1.dir,
+              route: l1.rd.route,
+              dir: l1.rd.dir,
               fromStop: fromStop1,
               toStop: transferStop,
               fromIdx: l1.iFrom,
               toIdx: l1.t1,
-              stopCount: l1.t1 - l1.iFrom,
+              stopCount: l1.leg1Stops,
               rideMins: ride1,
               fare: fare1
             },
@@ -470,24 +615,42 @@ window.RoutePlanner = (() => {
             },
             transferStop,
             transferWait,
+            totalStops: l1.leg1Stops + (iTo - t2),
             totalMins: ride1 + transferWait + ride2,
             totalFareFull: fare1.full + fare2.full,
             totalFareHalf: fare1.half + fare2.half
           });
         }
       }
+    }
+
+    transfers.sort((a, b) => {
+      if (a.totalMins !== b.totalMins) return a.totalMins - b.totalMins;
+      return a.totalStops - b.totalStops;
     });
 
-    transfers.sort((a, b) => a.totalMins - b.totalMins);
+    const transferMs = nowFn() - tTransferStart;
+    const result = {
+      direct,
+      transfers: transfers.slice(0, 18),
+      hasDeferredTransfers: false
+    };
+
+    if (tripResultCache.size >= MAX_TRIP_CACHE) {
+      const oldestKey = tripResultCache.keys().next().value;
+      tripResultCache.delete(oldestKey);
+    }
+    tripResultCache.set(cacheKey, result);
 
     return {
-      direct,
-      transfers: transfers.slice(0, 6)
+      ...result,
+      timings: { calcMs: nowFn() - tStart, indexBuildMs, directMs, transferMs, cacheHit: false }
     };
   }
 
   return {
     planTrip,
+    invalidateTripCache,
     calculateFare,
     calculateSegmentDistance,
     estimateRideMinutes,

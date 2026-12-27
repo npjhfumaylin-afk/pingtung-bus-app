@@ -66,20 +66,27 @@ window.PlannerView = (() => {
     `;
   }
 
+  const DEFAULT_VISIBLE_TRANSFERS = 6;
+
   const localState = {
     originId: '',
     destId: '',
     fareMode: 'full', // 'full' 全票 | 'half' 半票/敬老愛心
+    showTransfers: false,
+    visibleTransferCount: DEFAULT_VISIBLE_TRANSFERS,
     expandedEtaKeys: {},
     etaStates: {} // key -> { status: 'loading'|'ok'|'error', slow: false, fetchedAt: '', reqId: 0 }
   };
 
   let currentPlanMap = new Map();
   let etaReqSeq = 0;
+  let searchSeq = 0;
 
   function resetCardEtaStates() {
     localState.expandedEtaKeys = {};
     localState.etaStates = {};
+    localState.showTransfers = false;
+    localState.visibleTransferCount = DEFAULT_VISIBLE_TRANSFERS;
   }
 
   function formatNowHHMM() {
@@ -291,7 +298,7 @@ window.PlannerView = (() => {
 
   let cachedStopsList = null;
   let cachedStopsCount = -1;
-  const MAX_SUGGEST_ITEMS = 25;
+  const MAX_SUGGEST_ITEMS = 15;
 
   const popularTrips = [
     { label: '屏東車站 → 屏科大', from: 'PT_STATION', to: 'NPUST_BIO' },
@@ -313,7 +320,13 @@ window.PlannerView = (() => {
       const key = normFn(s.name);
       if (!key) return;
       const area = inferArea(s);
-      const entry = { id: s.id, name: s.name, area, label: `[${area}] ${s.name}` };
+      const entry = {
+        id: s.id,
+        name: s.name,
+        area,
+        label: `[${area}] ${s.name}`,
+        searchKey: `${s.name} ${area}`.toLowerCase()
+      };
       const existing = byNorm.get(key);
       // 優先保留非 IDX_ 的原生站點（含真實鄉鎮區域名稱）
       if (!existing || (String(existing.id).startsWith('IDX_') && !String(s.id).startsWith('IDX_'))) {
@@ -384,10 +397,8 @@ window.PlannerView = (() => {
       shown = popular;
       footerHtml = `<div class="planner-suggest-footer">請輸入站名或鄉鎮市關鍵字搜尋（共 ${list.length} 站）</div>`;
     } else {
-      // 有輸入關鍵字時：搜尋完整陣列，單次最多渲染 MAX_SUGGEST_ITEMS 筆防止 DOM 卡頓
-      const matched = list.filter(
-        (s) => s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
-      );
+      // 有輸入關鍵字時：使用預先轉小寫的 searchKey 篩選，單次最多渲染 MAX_SUGGEST_ITEMS 筆防止 DOM 卡頓
+      const matched = list.filter((s) => s.searchKey.includes(q));
       if (matched.length === 0) {
         return `<div class="planner-suggest-empty">找不到符合「${escapeAttr(query)}」的站牌</div>`;
       }
@@ -466,15 +477,24 @@ window.PlannerView = (() => {
       if (curSlot) curSlot.innerHTML = '';
       const area = container.querySelector('#plannerResultsArea');
       if (!area || !localState.originId || !localState.destId) return;
-      const freshPlan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
+      if (window.RoutePlanner.invalidateTripCache) window.RoutePlanner.invalidateTripCache();
+      const freshPlan = window.RoutePlanner.planTrip(localState.originId, localState.destId, {
+        includeTransfers: localState.showTransfers ? true : 'auto'
+      });
       area.innerHTML = renderResultsHtml(freshPlan);
       bindItineraryClicks(container);
     });
   }
 
-  function render(container) {
+  function render(container, options = {}) {
     const ready = Boolean(localState.originId && localState.destId);
-    const plan = ready ? window.RoutePlanner.planTrip(localState.originId, localState.destId) : null;
+    const deferSearch = Boolean(ready && options.deferSearch);
+    const plan =
+      ready && !deferSearch
+        ? window.RoutePlanner.planTrip(localState.originId, localState.destId, {
+            includeTransfers: localState.showTransfers ? true : 'auto'
+          })
+        : null;
     const originLabel = localState.originId ? getStopDisplayLabel(localState.originId) : '';
     const destLabel = localState.destId ? getStopDisplayLabel(localState.destId) : '';
 
@@ -539,13 +559,15 @@ window.PlannerView = (() => {
 
         <div id="plannerLoadingNote" class="inline-loading-row" style="flex-direction:column;align-items:stretch;"></div>
         <div id="plannerResultsArea" class="section-stack">
-          ${renderResultsHtml(plan)}
+          ${deferSearch ? '' : renderResultsHtml(plan)}
         </div>
       </div>
     `;
 
     bindEvents(container);
-    if (ready && plan) {
+    if (deferSearch) {
+      runPlanSearch(container);
+    } else if (ready && plan) {
       fetchOfficialFaresForPlan(container, plan);
     }
   }
@@ -628,14 +650,16 @@ window.PlannerView = (() => {
     }
 
     if (plan.transfers.length > 0) {
+      const shownTransfers = plan.transfers.slice(0, localState.visibleTransferCount);
+      const remaining = Math.max(0, plan.transfers.length - shownTransfers.length);
       html += `
         <div class="panel-card">
           <div class="panel-header">
-            <h3>${window.Icons.svg('refresh-cw')} 智慧轉乘方案（圖論一次轉乘）</h3>
+            <h3>${window.Icons.svg('refresh-cw')} 智慧轉乘方案（一次轉乘）</h3>
             <span class="count-badge">${plan.transfers.length} 條</span>
           </div>
           <div class="itinerary-list">
-            ${plan.transfers
+            ${shownTransfers
               .map((tr) => {
                 currentPlanMap.set(tr.id, tr);
                 const price = isHalf ? tr.totalFareHalf : tr.totalFareFull;
@@ -673,6 +697,19 @@ window.PlannerView = (() => {
               })
               .join('')}
           </div>
+          ${
+            remaining > 0
+              ? `<button type="button" id="plannerShowMoreTransfersBtn" class="planner-show-more-btn">顯示更多轉乘方案（剩餘 ${remaining} 筆）</button>`
+              : ''
+          }
+        </div>
+      `;
+    } else if (plan.hasDeferredTransfers && !localState.showTransfers) {
+      html += `
+        <div class="planner-transfer-toggle-wrap">
+          <button type="button" id="plannerLoadTransfersBtn" class="planner-transfer-toggle-btn">
+            ${window.Icons.svg('refresh-cw')} <span>查看一次轉乘方案</span>
+          </button>
         </div>
       `;
     }
@@ -714,7 +751,7 @@ window.PlannerView = (() => {
         const val = inputEl.value;
         debounceTimer = setTimeout(() => {
           showSuggestions(val);
-        }, 140);
+        }, 150);
       });
 
       if (clearBtnEl) {
@@ -808,7 +845,7 @@ window.PlannerView = (() => {
         localState.destId = t.to;
         resetCardEtaStates();
         recordRecentTrip(t.from, t.to);
-        render(container);
+        render(container, { deferSearch: true });
       });
     });
 
@@ -827,7 +864,7 @@ window.PlannerView = (() => {
         localState.destId = t.to;
         resetCardEtaStates();
         recordRecentTrip(t.from, t.to);
-        render(container);
+        render(container, { deferSearch: true });
       });
     });
 
@@ -845,6 +882,23 @@ window.PlannerView = (() => {
   }
 
   function bindItineraryClicks(container) {
+    container.querySelector('#plannerLoadTransfersBtn')?.addEventListener('click', () => {
+      localState.showTransfers = true;
+      localState.visibleTransferCount = DEFAULT_VISIBLE_TRANSFERS;
+      runPlanSearch(container, true);
+    });
+
+    container.querySelector('#plannerShowMoreTransfersBtn')?.addEventListener('click', () => {
+      localState.visibleTransferCount += DEFAULT_VISIBLE_TRANSFERS;
+      const area = container.querySelector('#plannerResultsArea');
+      if (!area || !localState.originId || !localState.destId) return;
+      const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId, {
+        includeTransfers: true
+      });
+      area.innerHTML = renderResultsHtml(plan);
+      bindItineraryClicks(container);
+    });
+
     container.querySelectorAll('[data-check-eta-key]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -870,17 +924,46 @@ window.PlannerView = (() => {
     });
   }
 
-  function runPlanSearch(container) {
+  function runPlanSearch(container, forceTransfers = false) {
     const area = container.querySelector('#plannerResultsArea');
     if (!area) return;
     if (!localState.originId || !localState.destId) {
       area.innerHTML = renderResultsHtml(null);
       return;
     }
-    const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId);
-    area.innerHTML = renderResultsHtml(plan);
-    bindItineraryClicks(container);
-    fetchOfficialFaresForPlan(container, plan);
+
+    const reqId = ++searchSeq;
+    const includeTransfers = forceTransfers || localState.showTransfers ? true : 'auto';
+    const loadSlot = container.querySelector('#plannerLoadingNote');
+    if (loadSlot) {
+      loadSlot.innerHTML = `<span class="inline-loading-note" role="status"><span class="inline-spinner" aria-hidden="true"></span>${
+        forceTransfers ? '轉乘方案計算中，請稍等…' : '路線規劃中，請稍等…'
+      }</span>${renderPlannerSkeletonHtml()}`;
+    }
+
+    const execute = () => {
+      if (reqId !== searchSeq) return;
+      const plan = window.RoutePlanner.planTrip(localState.originId, localState.destId, {
+        includeTransfers
+      });
+      const tRender0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      area.innerHTML = renderResultsHtml(plan);
+      bindItineraryClicks(container);
+      const renderMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tRender0;
+      if (loadSlot) loadSlot.innerHTML = '';
+      if (typeof console !== 'undefined' && console.debug) {
+        console.debug(
+          `[Planner] calc=${(plan.timings?.calcMs || 0).toFixed(2)}ms (idx=${(plan.timings?.indexBuildMs || 0).toFixed(2)}ms, direct=${(plan.timings?.directMs || 0).toFixed(2)}ms, tx=${(plan.timings?.transferMs || 0).toFixed(2)}ms, cache=${Boolean(plan.timings?.cacheHit)}) render=${renderMs.toFixed(2)}ms`
+        );
+      }
+      fetchOfficialFaresForPlan(container, plan);
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(execute, 0));
+    } else {
+      setTimeout(execute, 0);
+    }
   }
 
   function updateLive(container) {

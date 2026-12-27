@@ -4169,3 +4169,52 @@ input[type="search"]::-webkit-search-cancel-button {
 [data-theme="dark"] .planner-eta-error-text {
   color: #E4A288;
 }
+
+.planner-transfer-toggle-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.planner-transfer-toggle-btn,
+.planner-show-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px dashed #1F4E4A66;
+  background: #FFFDF9;
+  color: #1F4E4A;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.planner-show-more-btn {
+  margin-top: 10px;
+  border-style: solid;
+  border-color: #E8E0D4;
+}
+
+.planner-transfer-toggle-btn:hover,
+.planner-show-more-btn:hover {
+  background: rgba(31, 78, 74, 0.06);
+  border-color: #1F4E4A;
+}
+
+[data-theme="dark"] .planner-transfer-toggle-btn,
+[data-theme="dark"] .planner-show-more-btn {
+  background: #1B2522;
+  border-color: #2B3B36;
+  color: #A9D6CF;
+}
+
+[data-theme="dark"] .planner-transfer-toggle-btn:hover,
+[data-theme="dark"] .planner-show-more-btn:hover {
+  background: #23312D;
+  border-color: #6EBAB2;
+}

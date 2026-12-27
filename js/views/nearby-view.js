@@ -13,6 +13,7 @@ window.NearbyView = (() => {
     lng: presetLocations[0].lng,
     locationLabel: '尚未定位',
     isRealGps: false,
+    gpsAccuracy: null,
     hasTriggeredSearch: false,
     showAllStops: false,
     radiusMeters: 800,
@@ -87,18 +88,25 @@ window.NearbyView = (() => {
 
     const byStopName = new Map();
 
-    const addStation = (name, area, distance, extraRoutes = []) => {
+    const addStation = (name, area, distance, extraRoutes = [], isRemote = false) => {
       const key = normName(name);
       if (!key) return;
       if (!byStopName.has(key)) {
         byStopName.set(key, {
           stop: { name, area: area || '屏東縣' },
           distance,
+          isRemoteDistance: isRemote,
           passing: []
         });
       }
       const rec = byStopName.get(key);
-      if (distance < rec.distance) rec.distance = distance;
+      // 真實 TDX 站牌座標距離優先於本地線性內插座標，避免假內插距離覆蓋真實站距
+      if (isRemote && !rec.isRemoteDistance) {
+        rec.distance = distance;
+        rec.isRemoteDistance = true;
+      } else if (isRemote === rec.isRemoteDistance && distance < rec.distance) {
+        rec.distance = distance;
+      }
 
       // 先以全路線索引補齊所有經過此站名的路線（去返程）
       if (rec.passing.length === 0) {
@@ -133,13 +141,13 @@ window.NearbyView = (() => {
     };
 
     baseLocal.forEach((item) => {
-      addStation(item.stop.name, item.stop.area, item.distance);
+      addStation(item.stop.name, item.stop.area, item.distance, [], false);
     });
 
     const curKey = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
     if (localState.remoteKey === curKey && Array.isArray(localState.remoteStations)) {
       localState.remoteStations.forEach((st) => {
-        addStation(st.name, '屏東縣', st.distance, st.routes || []);
+        addStation(st.name, '屏東縣', st.distance, st.routes || [], true);
       });
     }
 
@@ -248,6 +256,11 @@ window.NearbyView = (() => {
             <div>
               <div class="gps-current-name">${window.Icons.svg('map-pin')} 目前位置：<strong>${localState.locationLabel}</strong></div>
               <div class="gps-coords">${localState.gpsStatus}</div>
+              ${
+                localState.isRealGps && typeof localState.gpsAccuracy === 'number' && localState.gpsAccuracy > 150
+                  ? `<div class="gps-accuracy-warn">目前裝置定位誤差較大（±${Math.round(localState.gpsAccuracy)} m），建議改用手機 GPS 或下方快捷地點</div>`
+                  : ''
+              }
             </div>
             <button class="btn-primary-sm" id="btnUseRealGps">${window.Icons.svg('crosshair')} 取得真實 GPS</button>
           </div>
@@ -448,21 +461,24 @@ window.NearbyView = (() => {
             localState.remoteKey = '';
             localState.lat = pos.coords.latitude;
             localState.lng = pos.coords.longitude;
+            localState.gpsAccuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
             localState.isRealGps = true;
             localState.hasTriggeredSearch = true;
             localState.showAllStops = false;
             localState.locationLabel = '您的真實 GPS 位置';
             const inferredTownship = saveRealGpsLocation(localState.lat, localState.lng);
-            localState.gpsStatus = `座標 ${localState.lat.toFixed(4)}, ${localState.lng.toFixed(4)}（${inferredTownship}）`;
+            const accText = localState.gpsAccuracy !== null ? `｜誤差約 ±${localState.gpsAccuracy} m` : '';
+            localState.gpsStatus = `座標 ${localState.lat.toFixed(5)}, ${localState.lng.toFixed(5)}（${inferredTownship}）${accText}`;
             render(container);
           },
           (err) => {
             localState.gpsLoading = false;
-            localState.gpsStatus = `無法取得定位 (${err.message})，維持模擬座標`;
+            localState.gpsAccuracy = null;
+            localState.gpsStatus = `無法取得定位 (${err.message})，請改用下方快捷地點`;
             render(container);
             window.AppStore.showToast('未能取得定位權限，可使用下方屏東地點測試');
           },
-          { timeout: 10000 }
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         );
       });
     }
@@ -482,12 +498,13 @@ window.NearbyView = (() => {
         localState.lat = loc.lat;
         localState.lng = loc.lng;
         localState.isRealGps = false;
+        localState.gpsAccuracy = null;
         localState.remoteStations = [];
         localState.remoteKey = '';
         localState.hasTriggeredSearch = true;
         localState.showAllStops = false;
         localState.locationLabel = loc.name;
-        localState.gpsStatus = `模擬座標 ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`;
+        localState.gpsStatus = `模擬座標 ${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
         render(container);
       });
     });

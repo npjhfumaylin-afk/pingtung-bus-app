@@ -86,26 +86,64 @@ window.NearbyView = (() => {
       localState.radiusMeters
     );
 
-    const byStopName = new Map();
+    const byStopName = new Map(); // normName -> Array<stationRec>（同名且距離 <= 150m 才合併）
 
-    const addStation = (name, area, distance, extraRoutes = [], isRemote = false) => {
+    const addStation = (name, area, distance, extraRoutes = [], isRemote = false, lat = null, lng = null) => {
       const key = normName(name);
       if (!key) return;
-      if (!byStopName.has(key)) {
-        byStopName.set(key, {
+      const nLat = Number(lat);
+      const nLng = Number(lng);
+      const hasCoord = Number.isFinite(nLat) && Number.isFinite(nLng);
+
+      let group = byStopName.get(key);
+      if (!group) {
+        group = [];
+        byStopName.set(key, group);
+      }
+
+      // 僅在「同名且兩站實際距離 <= 150m」時合併成同一張站牌卡
+      let rec = null;
+      for (let i = 0; i < group.length; i++) {
+        const cand = group[i];
+        if (hasCoord && cand.hasCoord && window.BusSimulator?.haversineMeters) {
+          if (window.BusSimulator.haversineMeters(nLat, nLng, cand.lat, cand.lng) <= 150) {
+            rec = cand;
+            break;
+          }
+        } else if (Math.abs(distance - cand.distance) <= 150) {
+          rec = cand;
+          break;
+        }
+      }
+
+      if (!rec) {
+        rec = {
           stop: { name, area: area || '屏東縣' },
           distance,
+          lat: hasCoord ? nLat : null,
+          lng: hasCoord ? nLng : null,
+          hasCoord,
           isRemoteDistance: isRemote,
           passing: []
-        });
+        };
+        group.push(rec);
       }
-      const rec = byStopName.get(key);
       // 真實 TDX 站牌座標距離優先於本地線性內插座標，避免假內插距離覆蓋真實站距
       if (isRemote && !rec.isRemoteDistance) {
         rec.distance = distance;
         rec.isRemoteDistance = true;
+        if (hasCoord) {
+          rec.lat = nLat;
+          rec.lng = nLng;
+          rec.hasCoord = true;
+        }
       } else if (isRemote === rec.isRemoteDistance && distance < rec.distance) {
         rec.distance = distance;
+        if (hasCoord) {
+          rec.lat = nLat;
+          rec.lng = nLng;
+          rec.hasCoord = true;
+        }
       }
 
       // 先以全路線索引補齊所有經過此站名的路線（去返程）
@@ -141,17 +179,21 @@ window.NearbyView = (() => {
     };
 
     baseLocal.forEach((item) => {
-      addStation(item.stop.name, item.stop.area, item.distance, [], false);
+      addStation(item.stop.name, item.stop.area, item.distance, [], false, item.stop.lat, item.stop.lng);
     });
 
     const curKey = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
     if (localState.remoteKey === curKey && Array.isArray(localState.remoteStations)) {
       localState.remoteStations.forEach((st) => {
-        addStation(st.name, '屏東縣', st.distance, st.routes || [], true);
+        addStation(st.name, '屏東縣', st.distance, st.routes || [], true, st.lat, st.lng);
       });
     }
 
-    return Array.from(byStopName.values()).sort((a, b) => a.distance - b.distance);
+    const flat = [];
+    byStopName.forEach((group) => {
+      group.forEach((item) => flat.push(item));
+    });
+    return flat.sort((a, b) => a.distance - b.distance);
   }
 
   function renderNearbySkeletonHtml() {

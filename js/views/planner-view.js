@@ -312,6 +312,13 @@ window.PlannerView = (() => {
     const rawCount = Object.keys(stops).length;
     if (cachedStopsList && cachedStopsCount === rawCount) return cachedStopsList;
 
+    // 優先使用 RoutePlanner 依座標/鄰站聚落分離後的站點清單，防止同名異站（如兩個「和興」）被合併成同一選項
+    if (window.RoutePlanner?.getStopOptions) {
+      cachedStopsList = window.RoutePlanner.getStopOptions();
+      cachedStopsCount = rawCount;
+      return cachedStopsList;
+    }
+
     const normFn = window.RoutePlanner.normalizeStopName || ((s) => String(s || '').trim());
     const inferArea = window.RoutePlanner.inferTownship || ((s) => s?.area || '屏東縣');
     const byNorm = new Map();
@@ -328,12 +335,8 @@ window.PlannerView = (() => {
         searchKey: `${s.name} ${area}`.toLowerCase()
       };
       const existing = byNorm.get(key);
-      // 優先保留非 IDX_ 的原生站點（含真實鄉鎮區域名稱）
       if (!existing || (String(existing.id).startsWith('IDX_') && !String(s.id).startsWith('IDX_'))) {
         byNorm.set(key, entry);
-      } else if (existing.area === '屏東縣' && area !== '屏東縣') {
-        existing.area = area;
-        existing.label = `[${area}] ${existing.name}`;
       }
     });
     cachedStopsList = Array.from(byNorm.values()).sort((a, b) => {
@@ -346,6 +349,9 @@ window.PlannerView = (() => {
   }
 
   function getStopDisplayLabel(stopId) {
+    const list = getDeduplicatedStopsList();
+    const hit = list.find((item) => item.id === stopId);
+    if (hit) return hit.label;
     const s = stops[stopId];
     if (!s) return '';
     const inferArea = window.RoutePlanner.inferTownship || ((x) => x?.area || '屏東縣');
@@ -666,11 +672,11 @@ window.PlannerView = (() => {
                 const isExpanded = Boolean(localState.expandedEtaKeys[tr.id]);
                 return `
                   <div class="itinerary-card transfer-card" data-card-key="${escapeAttr(tr.id)}" data-jump-route="${escapeAttr(tr.leg1.route.id)}" data-jump-dir="${escapeAttr(tr.leg1.dir)}">
-                    <div class="it-top">
+                    <div class="it-top transfer-it-top">
                       <div class="transfer-chain">
                         <span class="route-num-badge xs" style="background:${tr.leg1.route.color}">${escapeAttr(tr.leg1.route.number)}</span>
                         <span class="chain-arrow">→</span>
-                        <span class="transfer-hub-pill">於 ${escapeAttr(tr.transferStop.name)} 轉乘</span>
+                        <span class="transfer-hub-pill" title="於 ${escapeAttr(tr.transferStop.name)}${tr.isMultiLocationStop && tr.transferTownship ? `（${escapeAttr(tr.transferTownship)}）` : ''}轉乘">於 ${escapeAttr(tr.transferStop.name)}${tr.isMultiLocationStop && tr.transferTownship ? `（${escapeAttr(tr.transferTownship)}）` : ''} 轉乘</span>
                         <span class="chain-arrow">→</span>
                         <span class="route-num-badge xs" style="background:${tr.leg2.route.color}">${escapeAttr(tr.leg2.route.number)}</span>
                       </div>
@@ -684,6 +690,11 @@ window.PlannerView = (() => {
 
                     <div class="it-footer-row">
                       <div class="it-metrics">
+                        ${
+                          tr.transferWalkMeters >= 80
+                            ? `<span class="metric-chip">${window.Icons.svg('map-pin')} 步行約 ${tr.transferWalkMeters} m（${tr.transferWalkMins} 分）</span>`
+                            : ''
+                        }
                         <span class="metric-chip">${window.Icons.svg('refresh-cw')} 轉乘預留 ${tr.transferWait} 分</span>
                         <span class="metric-chip strong">${window.Icons.svg('clock')} 總行程約 ${tr.totalMins} 分</span>
                       </div>

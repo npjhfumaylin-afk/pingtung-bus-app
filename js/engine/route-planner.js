@@ -12,7 +12,7 @@ window.RoutePlanner = (() => {
     { name: '潮州鎮', lat: 22.5504, lng: 120.5426, kw: ['潮州', '光春', '泗林', '八大森林', '潮中'] },
     { name: '東港鎮', lat: 22.4648, lng: 120.4534, kw: ['東港', '大鵬灣', '東琉', '華僑市場', '輔英'] },
     { name: '恆春鎮', lat: 22.0040, lng: 120.7438, kw: ['恆春', '墾丁', '小灣', '南灣', '鵝鑾鼻', '船帆石', '貓鼻頭', '後壁湖', '龍磐', '大灣', '社頂'] },
-    { name: '內埔鄉', lat: 22.6119, lng: 120.5670, kw: ['內埔', '東寧', '屏科大', '科大', '老埤', '龍泉', '美和', '豐田', '黎明', '水門國小', '隘寮', '建興', '和興', '竹圍', '中林', '繁昌', '榮民之家'] },
+    { name: '內埔鄉', lat: 22.6119, lng: 120.5670, kw: ['內埔', '東寧', '屏科大', '科大', '老埤', '龍泉', '美和', '豐田', '黎明', '水門國小', '建興', '竹圍', '中林', '繁昌', '榮民之家'] },
     { name: '萬丹鄉', lat: 22.5892, lng: 120.4910, kw: ['萬丹', '社皮', '興化', '新庄', '香社', '廣安', '萬惠', '竹林'] },
     { name: '長治鄉', lat: 22.6778, lng: 120.5269, kw: ['長治', '繁華', '德協', '香揚', '崙上', '潭頭', '進興'] },
     { name: '麟洛鄉', lat: 22.6512, lng: 120.5270, kw: ['麟洛', '麟趾', '運動公園', '成功路'] },
@@ -178,7 +178,12 @@ window.RoutePlanner = (() => {
     return getNormCoordMap().get(norm) || null;
   }
 
-  // 單次建立之全縣路網索引快取（Prefix Sum 累積距離 ＋ 站名反向索引 ＋ 查詢結果快取）
+  // 同名異站嚴格守門：轉乘兩站距離上限（公尺）與單一樞紐關鍵詞
+  const MAX_TRANSFER_METERS = 300;
+  const WALK_NOTICE_MIN_METERS = 80;
+  const UNIQUE_HUB_RE = /(轉運站|高鐵|火車站|車站$|科技大學|大學$|校區$|圓環$|海生館|博物館|屏東公園|勝利星村|大鵬灣|屏東總圖|基督教醫院|國仁醫院|榮民總醫院|屏東醫院)$/;
+
+  // 單次建立之全縣路網索引快取（Prefix Sum 累積距離 ＋ 含座標/鄉鎮/聚落之反向索引 ＋ 查詢結果快取）
   let plannerIndexCache = null;
   let plannerIndexSig = '';
   const tripResultCache = new Map();
@@ -188,17 +193,105 @@ window.RoutePlanner = (() => {
     return `${routes.length}|${Object.keys(stops).length}`;
   }
 
+  function isValidLatLng(lat, lng) {
+    return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 21 && lat <= 26 && lng >= 118 && lng <= 123;
+  }
+
   function buildPlannerIndex() {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const haversine = window.BusSimulator?.haversineMeters;
     const coordMap = getNormCoordMap();
     const routeDirs = [];
-    const stopToRouteDirs = new Map(); // normName -> Array<{ rd, idx }>
+    const stopToRouteDirs = new Map(); // normName -> Array<stopNode>
 
-    const resolveCachedCoord = (sObj, norm) => {
-      if (sObj && !isPlaceholderStop(sObj)) {
-        return { lat: Number(sObj.lat), lng: Number(sObj.lng) };
+    // Step 1: 收集所有本身具真實（非占位）座標的站位紀錄，供「鄰站語境一致」與「單一樞紐」驗證繼承
+    const verifiedByNorm = new Map(); // norm -> Array<{ lat, lon, township, neighbors: Set<string>, stopId }>
+    routes.forEach((route) => {
+      ['outbound', 'inbound'].forEach((dir) => {
+        const stopList = route.directions?.[dir]?.stops || [];
+        const len = stopList.length;
+        if (len < 2) return;
+        const norms = stopList.map((sid) => normalizeStopName(stops[sid]?.name || sid));
+        for (let i = 0; i < len; i++) {
+          const sid = stopList[i];
+          const sObj = stops[sid];
+          const norm = norms[i];
+          if (!norm || !sObj || isPlaceholderStop(sObj)) continue;
+          const lat = Number(sObj.lat);
+          const lon = Number(sObj.lng);
+          if (!isValidLatLng(lat, lon)) continue;
+          const nb = new Set();
+          if (i > 0 && norms[i - 1]) nb.add(norms[i - 1]);
+          if (i < len - 1 && norms[i + 1]) nb.add(norms[i + 1]);
+          let arr = verifiedByNorm.get(norm);
+          if (!arr) {
+            arr = [];
+            verifiedByNorm.set(norm, arr);
+          }
+          arr.push({ lat, lon, township: inferTownship(sObj), neighbors: nb, stopId: sid });
+        }
+      });
+    });
+
+    // 判斷哪些 verified 站名是全縣唯一實體點（所有真實座標相距 <= 300m 且符合樞紐命名規則）
+    const uniqueHubByNorm = new Map();
+    verifiedByNorm.forEach((list, norm) => {
+      if (!UNIQUE_HUB_RE.test(norm) || list.length === 0) return;
+      const base = list[0];
+      let allClose = true;
+      if (haversine) {
+        for (let i = 1; i < list.length; i++) {
+          if (haversine(base.lat, base.lon, list[i].lat, list[i].lon) > MAX_TRANSFER_METERS) {
+            allClose = false;
+            break;
+          }
+        }
       }
+      if (allClose) uniqueHubByNorm.set(norm, base);
+    });
+
+    // Step 2: 依每條路線方向建立完整 stopNodes 與 Prefix Sum cumDist
+    const allNodesByNorm = new Map(); // norm -> Array<stopNode>
+
+    const resolveVerifiedForNode = (sObj, norm, prevNorm, nextNorm) => {
+      // (A) 站位本身已有真實非占位座標
+      if (sObj && !isPlaceholderStop(sObj)) {
+        const lat = Number(sObj.lat);
+        const lon = Number(sObj.lng);
+        if (isValidLatLng(lat, lon)) {
+          return { lat, lon, hasRealCoord: true, township: inferTownship(sObj) };
+        }
+      }
+      // (B) 同名且「相鄰站語境吻合」才繼承真實座標（防止 8216 和興誤繼承 8239 內埔和興）
+      const vList = verifiedByNorm.get(norm);
+      if (vList && (prevNorm || nextNorm)) {
+        let best = null;
+        let bestScore = 0;
+        for (let i = 0; i < vList.length; i++) {
+          const cand = vList[i];
+          let score = 0;
+          if (prevNorm && cand.neighbors.has(prevNorm)) score++;
+          if (nextNorm && cand.neighbors.has(nextNorm)) score++;
+          if (score > bestScore) {
+            bestScore = score;
+            best = cand;
+          }
+        }
+        if (best && bestScore >= 1) {
+          return { lat: best.lat, lon: best.lon, hasRealCoord: true, township: best.township };
+        }
+      }
+      // (C) 全縣唯一主要樞紐（轉運站／車站／大學／圓環等）
+      const hub = uniqueHubByNorm.get(norm);
+      if (hub) {
+        return { lat: hub.lat, lon: hub.lon, hasRealCoord: true, township: hub.township };
+      }
+      // (D) 無可驗證真實座標：保留 hasRealCoord = false，絕不可在轉乘時盲配
+      return { lat: null, lon: null, hasRealCoord: false, township: inferTownship(sObj) };
+    };
+
+    const resolveDistCoord = (verified, norm) => {
+      if (verified.hasRealCoord) return { lat: verified.lat, lng: verified.lon };
       if (!norm) return null;
       return coordMap.get(norm) || null;
     };
@@ -210,10 +303,16 @@ window.RoutePlanner = (() => {
         if (len < 2) return;
 
         const normList = new Array(len);
+        const stopNodes = new Array(len);
         const firstIdxByNorm = new Map();
         const lastIdxByNorm = new Map();
         const rawCumDist = new Float64Array(len);
         const cumPts = new Uint16Array(len);
+
+        for (let i = 0; i < len; i++) {
+          const sid = stopList[i];
+          normList[i] = normalizeStopName(stops[sid]?.name || sid);
+        }
 
         let prevCoord = null;
         let runningKm = 0;
@@ -222,24 +321,70 @@ window.RoutePlanner = (() => {
         for (let i = 0; i < len; i++) {
           const sid = stopList[i];
           const sObj = stops[sid];
-          const norm = normalizeStopName(sObj?.name || sid);
-          normList[i] = norm;
+          const stopName = sObj?.name || sid;
+          const norm = normList[i];
+          const prevNorm = i > 0 ? normList[i - 1] : '';
+          const nextNorm = i < len - 1 ? normList[i + 1] : '';
 
           if (norm) {
             if (!firstIdxByNorm.has(norm)) firstIdxByNorm.set(norm, i);
             lastIdxByNorm.set(norm, i);
           }
 
-          const c = resolveCachedCoord(sObj, norm);
-          if (c) {
+          const verified = resolveVerifiedForNode(sObj, norm, prevNorm, nextNorm);
+          const distCoord = resolveDistCoord(verified, norm);
+          if (distCoord) {
             ptCount++;
             if (prevCoord && haversine) {
-              runningKm += haversine(prevCoord.lat, prevCoord.lng, c.lat, c.lng) / 1000;
+              runningKm += haversine(prevCoord.lat, prevCoord.lng, distCoord.lat, distCoord.lng) / 1000;
             }
-            prevCoord = c;
+            prevCoord = distCoord;
           }
           rawCumDist[i] = runningKm;
           cumPts[i] = ptCount;
+
+          const node = {
+            routeId: route.id,
+            dir,
+            stopIdx: i,
+            stopId: sid,
+            stopName,
+            normName: norm,
+            lat: verified.lat,
+            lon: verified.lon,
+            hasRealCoord: verified.hasRealCoord,
+            township: verified.township,
+            prevNorm,
+            nextNorm,
+            clusterId: 0
+          };
+          stopNodes[i] = node;
+
+          if (norm) {
+            let group = allNodesByNorm.get(norm);
+            if (!group) {
+              group = [];
+              allNodesByNorm.set(norm, group);
+            }
+            group.push(node);
+          }
+        }
+
+        // 第二趟微調：若某無座標站位本身是「屏東縣」，嘗試從同路線鄰近已確認鄉鎮的站推斷（如 8216 和興鄰近下崇蘭/果菜市場）
+        for (let i = 0; i < len; i++) {
+          if (stopNodes[i].township && stopNodes[i].township !== '屏東縣') continue;
+          for (let step = 1; step <= 4; step++) {
+            const left = i - step >= 0 ? stopNodes[i - step].township : '';
+            if (left && left !== '屏東縣') {
+              stopNodes[i].township = left;
+              break;
+            }
+            const right = i + step < len ? stopNodes[i + step].township : '';
+            if (right && right !== '屏東縣') {
+              stopNodes[i].township = right;
+              break;
+            }
+          }
         }
 
         // 依該方向座標密度決定單次烘焙的道路繞行係數（避免轉乘迴圈重複計算）
@@ -254,6 +399,7 @@ window.RoutePlanner = (() => {
           dir,
           stopList,
           normList,
+          stopNodes,
           cumDist,
           cumPts,
           firstIdxByNorm,
@@ -262,20 +408,168 @@ window.RoutePlanner = (() => {
         };
         routeDirs.push(rd);
 
-        // 反向索引：每個正規化站名記錄有經過的路線方向（同方向重複繞行站僅記最早站序）
+        // 反向索引：每個正規化站名記錄經過的路線方向與實際站位資訊
         firstIdxByNorm.forEach((idx, norm) => {
+          const nObj = stopNodes[idx];
           let bucket = stopToRouteDirs.get(norm);
           if (!bucket) {
             bucket = [];
             stopToRouteDirs.set(norm, bucket);
           }
-          bucket.push({ rd, idx });
+          bucket.push({
+            rd,
+            idx,
+            routeId: route.id,
+            dir,
+            stopIdx: idx,
+            stopId: nObj.stopId,
+            stopName: nObj.stopName,
+            normName: norm,
+            lat: nObj.lat,
+            lon: nObj.lon,
+            hasRealCoord: nObj.hasRealCoord,
+            township: nObj.township
+          });
         });
       });
     });
 
+    // Step 3: 同名站聚落化（Union-Find）：分辨「真實同站（<=300m）」與「同名異站（>300m 或鄰站無重疊且非單一樞紐）」
+    const multiLocationNames = new Set();
+    const stopOptions = [];
+    const nodeClusterByStopId = new Map(); // stopId -> `${norm}#${clusterId}`
+
+    allNodesByNorm.forEach((nodes, norm) => {
+      const n = nodes.length;
+      const parent = new Int32Array(n);
+      for (let i = 0; i < n; i++) parent[i] = i;
+      const find = (x) => {
+        while (parent[x] !== x) {
+          parent[x] = parent[parent[x]];
+          x = parent[x];
+        }
+        return x;
+      };
+      const union = (a, b) => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+      };
+
+      // 先以座標 <= 300m 或相同相鄰站（且不違反座標距離）分群
+      const firstVerifiedIdx = nodes.findIndex((nd) => nd.hasRealCoord);
+      const isUniqueHub = uniqueHubByNorm.has(norm);
+      if (isUniqueHub && firstVerifiedIdx !== -1) {
+        for (let i = 0; i < n; i++) union(firstVerifiedIdx, i);
+      } else {
+        const nbOwner = new Map();
+        const verifiedIdxs = [];
+        for (let i = 0; i < n; i++) {
+          const nd = nodes[i];
+          if (nd.hasRealCoord) verifiedIdxs.push(i);
+          [nd.prevNorm, nd.nextNorm].forEach((nb) => {
+            if (!nb) return;
+            if (nbOwner.has(nb)) {
+              const other = nodes[nbOwner.get(nb)];
+              // 若兩者皆有座標且距離 > 300m，禁止只因鄰站同名就硬併
+              if (nd.hasRealCoord && other.hasRealCoord && haversine) {
+                if (haversine(nd.lat, nd.lon, other.lat, other.lon) <= MAX_TRANSFER_METERS) {
+                  union(nbOwner.get(nb), i);
+                }
+              } else if (!nd.hasRealCoord && !other.hasRealCoord) {
+                union(nbOwner.get(nb), i);
+              }
+            } else {
+              nbOwner.set(nb, i);
+            }
+          });
+        }
+        // 已驗證座標之間，距離 <= 300m 直接合併
+        if (haversine && verifiedIdxs.length > 1) {
+          for (let a = 0; a < verifiedIdxs.length; a++) {
+            const ia = verifiedIdxs[a];
+            for (let b = a + 1; b < verifiedIdxs.length; b++) {
+              const ib = verifiedIdxs[b];
+              if (haversine(nodes[ia].lat, nodes[ia].lon, nodes[ib].lat, nodes[ib].lon) <= MAX_TRANSFER_METERS) {
+                union(ia, ib);
+              }
+            }
+          }
+        }
+      }
+
+      const rootToCluster = new Map();
+      let clusterSeq = 0;
+      const clusterMeta = [];
+      for (let i = 0; i < n; i++) {
+        const r = find(i);
+        let cid = rootToCluster.get(r);
+        if (cid === undefined) {
+          cid = clusterSeq++;
+          rootToCluster.set(r, cid);
+          clusterMeta.push({ cid, rep: nodes[i], sampleNb: nodes[i].nextNorm || nodes[i].prevNorm || '' });
+        } else {
+          // 優先以有真實座標／原生非 IDX_ 站位作為代表站
+          const curRep = clusterMeta[cid].rep;
+          const cand = nodes[i];
+          const curIsIdx = String(curRep.stopId).startsWith('IDX_');
+          const candIsIdx = String(cand.stopId).startsWith('IDX_');
+          if ((!curRep.hasRealCoord && cand.hasRealCoord) || (curIsIdx && !candIsIdx)) {
+            clusterMeta[cid].rep = cand;
+          }
+        }
+        nodes[i].clusterId = cid;
+        nodeClusterByStopId.set(nodes[i].stopId, `${norm}#${cid}`);
+      }
+
+      if (clusterSeq > 1) multiLocationNames.add(norm);
+
+      clusterMeta.forEach((cm) => {
+        const rep = cm.rep;
+        const area = rep.township || '屏東縣';
+        const suffix = clusterSeq > 1 && cm.sampleNb ? `（近${cm.sampleNb}）` : '';
+        const label = `[${area}] ${rep.stopName}${suffix}`;
+        stopOptions.push({
+          id: rep.stopId,
+          clusterKey: `${norm}#${cm.cid}`,
+          name: rep.stopName,
+          normName: norm,
+          area,
+          lat: rep.lat,
+          lon: rep.lon,
+          hasRealCoord: rep.hasRealCoord,
+          label,
+          searchKey: `${rep.stopName} ${area} ${cm.sampleNb}`.toLowerCase()
+        });
+      });
+    });
+
+    stopOptions.sort((a, b) => {
+      const areaCmp = String(a.area).localeCompare(String(b.area), 'zh-TW');
+      if (areaCmp !== 0) return areaCmp;
+      return String(a.name).localeCompare(String(b.name), 'zh-TW');
+    });
+
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    return { routeDirs, stopToRouteDirs, coordMap, buildMs: t1 - t0 };
+    return {
+      routeDirs,
+      stopToRouteDirs,
+      coordMap,
+      multiLocationNames,
+      stopOptions,
+      nodeClusterByStopId,
+      buildMs: t1 - t0
+    };
+  }
+
+  function getStopOptions() {
+    return getPlannerIndex().index.stopOptions;
+  }
+
+  function isMultiLocationStop(stopName) {
+    const norm = normalizeStopName(stopName);
+    if (!norm) return false;
+    return getPlannerIndex().index.multiLocationNames.has(norm);
   }
 
   function getPlannerIndex() {
@@ -433,7 +727,9 @@ window.RoutePlanner = (() => {
     }
 
     const { index, buildMs: indexBuildMs } = getPlannerIndex();
-    const cacheKey = `${originNorm}|${destNorm}|${includeTransfersMode}`;
+    const originClusterKey = index.nodeClusterByStopId.get(originStopId) || originNorm;
+    const destClusterKey = index.nodeClusterByStopId.get(destStopId) || destNorm;
+    const cacheKey = `${originClusterKey}|${destClusterKey}|${includeTransfersMode}`;
     if (!bypassCache && tripResultCache.has(cacheKey)) {
       const cached = tripResultCache.get(cacheKey);
       return {
@@ -445,13 +741,22 @@ window.RoutePlanner = (() => {
     const tDirectStart = nowFn();
     const direct = [];
     const seenDirectKeys = new Set();
-    const originEntries = index.stopToRouteDirs.get(originNorm) || [];
+    // 僅篩選與使用者選定站位同一實體聚落（或同站名無衝突時全取）之起點路線
+    const originEntries = (index.stopToRouteDirs.get(originNorm) || []).filter((entry) => {
+      if (!index.multiLocationNames.has(originNorm)) return true;
+      const eNode = entry.rd.stopNodes[entry.idx];
+      return `${originNorm}#${eNode.clusterId}` === originClusterKey;
+    });
 
-    // 1. 以反向索引搜尋直達路線（僅走訪有經過起點的路線）
+    // 1. 以反向索引搜尋直達路線（僅走訪有經過起點的路線，終點也檢查同名異站聚落）
     for (let e = 0; e < originEntries.length; e++) {
       const { rd, idx: iFrom } = originEntries[e];
       const iTo = rd.lastIdxByNorm.get(destNorm);
       if (iTo === undefined || iTo <= iFrom) continue;
+      if (index.multiLocationNames.has(destNorm)) {
+        const dNode = rd.stopNodes[iTo];
+        if (`${destNorm}#${dNode.clusterId}` !== destClusterKey) continue;
+      }
 
       const directKey = `${rd.route.id}_${rd.dir}`;
       if (seenDirectKeys.has(directKey)) continue;
@@ -507,11 +812,11 @@ window.RoutePlanner = (() => {
       };
     }
 
-    // 2. 反向索引＋距離剪枝＋Prefix Sum 搜尋一次轉乘方案
+    // 2. 反向索引＋嚴格座標距離驗證（<= 300m）＋距離剪枝＋Prefix Sum 搜尋一次轉乘方案
     const tTransferStart = nowFn();
     const transfers = [];
     const directRouteIds = new Set(direct.map((d) => d.route.id));
-    const reachableFromOrigin = new Map(); // transferNorm -> Array<leg1>
+    const reachableFromOrigin = new Map(); // transferNorm -> Array<leg1WithCoord>
     const haversine = window.BusSimulator?.haversineMeters;
     const oCoord = resolveStopCoord(originStop);
     const dCoord = resolveStopCoord(destStop);
@@ -521,26 +826,35 @@ window.RoutePlanner = (() => {
         : null;
     const maxDetourKm = straightOD !== null ? Math.max(straightOD * 2.1, straightOD + 8) : null;
 
+    // 依 StopName bucket 收集第一段可達且「具可驗證座標」的中繼站候選（保留各聚落，不混併同名異站）
     for (let e = 0; e < originEntries.length; e++) {
       const { rd, idx: iFrom } = originEntries[e];
-      const normList = rd.normList;
-      for (let t1 = iFrom + 1; t1 < normList.length; t1++) {
-        const tNorm = normList[t1];
+      const stopNodes = rd.stopNodes;
+      for (let t1 = iFrom + 1; t1 < stopNodes.length; t1++) {
+        const nodeA = stopNodes[t1];
+        const tNorm = nodeA.normName;
         if (!tNorm || tNorm === originNorm || tNorm === destNorm) continue;
+        // 嚴格守門：沒有合法座標 (lat, lon) 一律不得進入轉乘配對（防止同名異站盲配）
+        if (!nodeA.hasRealCoord) continue;
 
         let bucket = reachableFromOrigin.get(tNorm);
         if (!bucket) {
           bucket = [];
           reachableFromOrigin.set(tNorm, bucket);
         }
-        // 每條轉乘站最多保留 3 條合理的第一段路線
-        if (bucket.length < 3 && !bucket.some((x) => x.rd.route.id === rd.route.id)) {
-          bucket.push({ rd, iFrom, t1, tNorm, leg1Stops: t1 - iFrom });
+        // 同一「站名＋聚落」最多保留 3 條第一段路線，避免某聚落把另一聚落的 3 個名額吃光
+        const sameClusterCount = bucket.filter((x) => x.nodeA.clusterId === nodeA.clusterId).length;
+        if (sameClusterCount < 3 && !bucket.some((x) => x.rd.route.id === rd.route.id && x.nodeA.clusterId === nodeA.clusterId)) {
+          bucket.push({ rd, iFrom, t1, tNorm, leg1Stops: t1 - iFrom, nodeA });
         }
       }
     }
 
-    const destEntries = index.stopToRouteDirs.get(destNorm) || [];
+    const destEntries = (index.stopToRouteDirs.get(destNorm) || []).filter((entry) => {
+      if (!index.multiLocationNames.has(destNorm)) return true;
+      const dNode = entry.rd.stopNodes[entry.idx];
+      return `${destNorm}#${dNode.clusterId}` === destClusterKey;
+    });
     const seenTransferKeys = new Set();
 
     for (let e2 = 0; e2 < destEntries.length; e2++) {
@@ -549,36 +863,44 @@ window.RoutePlanner = (() => {
       if (iTo === undefined || iTo <= 0) continue;
       const r2 = rd2.route;
       const d2 = rd2.dir;
-      const norm2 = rd2.normList;
+      const stopNodes2 = rd2.stopNodes;
 
       for (let t2 = 0; t2 < iTo; t2++) {
-        const tNorm = norm2[t2];
+        const nodeB = stopNodes2[t2];
+        const tNorm = nodeB.normName;
+        // 嚴格守門：第二段上車站同樣必須具備合法數值座標
+        if (!nodeB.hasRealCoord) continue;
+
         const leg1List = reachableFromOrigin.get(tNorm);
         if (!leg1List) continue;
 
         // 幾何剪枝：忽略明顯繞遠路（> 直線距離 2.1 倍且多出 > 8km）的轉乘站
         if (maxDetourKm !== null && haversine) {
-          const tCoord = index.coordMap.get(tNorm);
-          if (tCoord) {
-            const detourKm =
-              haversine(oCoord.lat, oCoord.lng, tCoord.lat, tCoord.lng) / 1000 +
-              haversine(tCoord.lat, tCoord.lng, dCoord.lat, dCoord.lng) / 1000;
-            if (detourKm > maxDetourKm) continue;
-          }
+          const detourKm =
+            haversine(oCoord.lat, oCoord.lng, nodeB.lat, nodeB.lon) / 1000 +
+            haversine(nodeB.lat, nodeB.lon, dCoord.lat, dCoord.lng) / 1000;
+          if (detourKm > maxDetourKm) continue;
         }
 
-        const transferStop = stops[rd2.stopList[t2]] || { id: tNorm, name: tNorm };
+        const transferStop = stops[nodeB.stopId] || { id: nodeB.stopId, name: nodeB.stopName, area: nodeB.township };
         const toStop2 = stops[rd2.stopList[iTo]] || destStop || { id: destStopId, name: destNorm };
         const seg2Dist = getSegmentDistanceFast(rd2, t2, iTo, transferStop, toStop2);
         const ride2 = estimateRideMinutes(r2, d2, t2, iTo, transferStop, toStop2, seg2Dist.roadKm);
         const fare2 = calculateFare(r2, t2, iTo, transferStop, toStop2, d2, seg2Dist.roadKm);
+        const isMultiLoc = index.multiLocationNames.has(tNorm);
 
         for (let k = 0; k < leg1List.length; k++) {
           const l1 = leg1List[k];
           if (l1.rd.route.id === r2.id) continue;
           if (directRouteIds.has(l1.rd.route.id) && directRouteIds.has(r2.id)) continue;
 
-          const key = `${l1.rd.route.id}_${tNorm}_${r2.id}`;
+          // ★ 強制 Haversine 直線距離驗證：必須 <= 300 公尺，超過一律淘汰！
+          const nodeA = l1.nodeA;
+          if (!haversine) continue;
+          const transferDistM = haversine(nodeA.lat, nodeA.lon, nodeB.lat, nodeB.lon);
+          if (!Number.isFinite(transferDistM) || transferDistM > MAX_TRANSFER_METERS) continue;
+
+          const key = `${l1.rd.route.id}_${tNorm}_${nodeB.clusterId}_${r2.id}`;
           if (seenTransferKeys.has(key)) continue;
           seenTransferKeys.add(key);
 
@@ -586,10 +908,13 @@ window.RoutePlanner = (() => {
           const seg1Dist = getSegmentDistanceFast(l1.rd, l1.iFrom, l1.t1, fromStop1, transferStop);
           const ride1 = estimateRideMinutes(l1.rd.route, l1.rd.dir, l1.iFrom, l1.t1, fromStop1, transferStop, seg1Dist.roadKm);
           const fare1 = calculateFare(l1.rd.route, l1.iFrom, l1.t1, fromStop1, transferStop, l1.rd.dir, seg1Dist.roadKm);
-          const transferWait = 6;
+          const roundedDistM = Math.round(transferDistM);
+          const needsWalkNotice = roundedDistM >= WALK_NOTICE_MIN_METERS;
+          const transferWalkMins = needsWalkNotice ? Math.max(1, Math.round(roundedDistM / 75)) : 0;
+          const transferWait = 6 + transferWalkMins;
 
           transfers.push({
-            id: `T_${l1.rd.route.id}_${l1.rd.dir}_${l1.iFrom}_${tNorm}_${r2.id}_${d2}_${t2}`,
+            id: `T_${l1.rd.route.id}_${l1.rd.dir}_${l1.iFrom}_${tNorm}_${nodeB.clusterId}_${r2.id}_${d2}_${t2}`,
             type: 'transfer',
             leg1: {
               route: l1.rd.route,
@@ -614,6 +939,10 @@ window.RoutePlanner = (() => {
               fare: fare2
             },
             transferStop,
+            transferTownship: nodeB.township || nodeA.township || '',
+            isMultiLocationStop: isMultiLoc,
+            transferWalkMeters: needsWalkNotice ? roundedDistM : 0,
+            transferWalkMins,
             transferWait,
             totalStops: l1.leg1Stops + (iTo - t2),
             totalMins: ride1 + transferWait + ride2,
@@ -651,6 +980,8 @@ window.RoutePlanner = (() => {
   return {
     planTrip,
     invalidateTripCache,
+    getStopOptions,
+    isMultiLocationStop,
     calculateFare,
     calculateSegmentDistance,
     estimateRideMinutes,

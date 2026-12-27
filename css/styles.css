@@ -1423,20 +1423,36 @@ body {
   color: var(--text-muted);
 }
 
+.transfer-it-top {
+  align-items: center;
+  gap: 6px;
+}
+
 .transfer-chain {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.transfer-chain .route-num-badge.xs,
+.transfer-chain .chain-arrow {
+  flex-shrink: 0;
 }
 
 .transfer-hub-pill {
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 700;
   background: var(--bg-card);
   border: 1px dashed var(--brand-blue);
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .transfer-legs {

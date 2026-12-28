@@ -502,6 +502,26 @@ async function fetchEbusShapesFallback(routeName) {
     .filter(Boolean);
 }
 
+const CROWD_KV_PREFIX = 'crowd:';
+const CROWD_LEVELS = new Set(['有空位', '快滿座', '無座擁擠']);
+const CROWD_TTL_MS = 3 * 60 * 60 * 1000;
+const CROWD_ARRIVED_TTL_MS = 10 * 60 * 1000;
+const CROWD_NOTE_MAX_LEN = 120;
+
+async function listAllCrowdKeys(kv) {
+  const keys = [];
+  let cursor = undefined;
+  for (let i = 0; i < 10; i++) {
+    const res = await kv.list({ prefix: CROWD_KV_PREFIX, cursor, limit: 1000 });
+    if (Array.isArray(res?.keys)) {
+      res.keys.forEach((k) => keys.push(k.name));
+    }
+    if (!res || res.list_complete || !res.cursor) break;
+    cursor = res.cursor;
+  }
+  return keys;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1317,6 +1337,172 @@ export default {
       } catch (err) {
         return jsonResponse({ ok: false, error: err.message || 'TDX 代理錯誤' }, 502);
       }
+    }
+
+    // 5b. 擁擠回報共用 API（需要 CROWD_KV 綁定，未綁定一律回傳 503）
+    if (
+      url.pathname === '/api/crowd-reports' ||
+      url.pathname === '/api/crowd-reports/arrive'
+    ) {
+      const kv = env.CROWD_KV;
+      if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+        return jsonResponse(
+          {
+            ok: false,
+            error: '尚未綁定 CROWD_KV 資料庫，請於 Cloudflare Workers 設定 KV Namespace 綁定（變數名稱：CROWD_KV）'
+          },
+          503,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      if (url.pathname === '/api/crowd-reports' && request.method === 'POST') {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: '無效的 JSON 格式' }, 400);
+        }
+        const routeId = String(body.routeId || '').trim();
+        const subRouteId = String(body.subRouteId || '').trim();
+        const routeName = String(body.routeName || '').trim();
+        const direction = body.direction === undefined || body.direction === null ? '' : String(body.direction).trim();
+        const headsign = String(body.headsign || '').trim().slice(0, 60);
+        const plateNumb = String(body.plateNumb || '').trim().slice(0, 20);
+        const level = String(body.level || '').trim();
+        const note = String(body.note || '').trim().slice(0, CROWD_NOTE_MAX_LEN);
+        const terminalStopSeq =
+          body.terminalStopSeq === undefined || body.terminalStopSeq === null || body.terminalStopSeq === ''
+            ? null
+            : Number(body.terminalStopSeq);
+
+        if (!routeId || !plateNumb || !CROWD_LEVELS.has(level)) {
+          return jsonResponse(
+            { ok: false, error: '缺少必要欄位或擁擠度不合法（僅允許：有空位、快滿座、無座擁擠）' },
+            400
+          );
+        }
+
+        const createdAt = Date.now();
+        const expiresAt = createdAt + CROWD_TTL_MS;
+        const id = `${createdAt}_${Math.random().toString(36).slice(2, 8)}`;
+        const record = {
+          id,
+          routeId,
+          subRouteId,
+          routeName,
+          direction,
+          headsign,
+          plateNumb,
+          level,
+          note,
+          terminalStopSeq: Number.isFinite(terminalStopSeq) ? terminalStopSeq : null,
+          createdAt,
+          expiresAt,
+          terminalArrivedAt: null
+        };
+
+        await kv.put(`${CROWD_KV_PREFIX}${id}`, JSON.stringify(record), {
+          expirationTtl: Math.ceil(CROWD_TTL_MS / 1000)
+        });
+        return jsonResponse({ ok: true, report: record }, 201, { 'Cache-Control': 'no-store' });
+      }
+
+      if (url.pathname === '/api/crowd-reports' && request.method === 'GET') {
+        const routeIdFilter = String(url.searchParams.get('routeId') || '').trim();
+        const now = Date.now();
+        const keys = await listAllCrowdKeys(kv);
+        const expiredKeys = [];
+        const reports = [];
+
+        const rawValues = await Promise.all(keys.map((k) => kv.get(k, 'json').catch(() => null)));
+        rawValues.forEach((rec, i) => {
+          if (!rec || typeof rec !== 'object' || !Number.isFinite(Number(rec.expiresAt)) || now >= Number(rec.expiresAt)) {
+            expiredKeys.push(keys[i]);
+            return;
+          }
+          if (routeIdFilter && String(rec.routeId) !== routeIdFilter) return;
+          reports.push(rec);
+        });
+
+        if (expiredKeys.length > 0) {
+          await Promise.allSettled(expiredKeys.map((k) => kv.delete(k)));
+        }
+
+        reports.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+        return jsonResponse({ ok: true, reports }, 200, { 'Cache-Control': 'no-store' });
+      }
+
+      if (url.pathname === '/api/crowd-reports/arrive' && request.method === 'POST') {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: '無效的 JSON 格式' }, 400);
+        }
+        const subRouteId = String(body.subRouteId || '').trim();
+        const direction = body.direction === undefined || body.direction === null ? '' : String(body.direction).trim();
+        const plateNumb = String(body.plateNumb || '').trim();
+
+        if (!subRouteId || direction === '' || !plateNumb) {
+          return jsonResponse({ ok: false, error: '缺少必要欄位：subRouteId、direction、plateNumb' }, 400);
+        }
+
+        const now = Date.now();
+        const nextExpiresAt = now + CROWD_ARRIVED_TTL_MS;
+        const keys = await listAllCrowdKeys(kv);
+        const rawValues = await Promise.all(keys.map((k) => kv.get(k, 'json').catch(() => null)));
+        const updates = [];
+
+        rawValues.forEach((rec, i) => {
+          if (!rec || typeof rec !== 'object') return;
+          if (now >= Number(rec.expiresAt)) {
+            updates.push(kv.delete(keys[i]));
+            return;
+          }
+          if (
+            String(rec.subRouteId || '') === subRouteId &&
+            String(rec.direction ?? '') === direction &&
+            String(rec.plateNumb || '') === plateNumb
+          ) {
+            const nextRec = {
+              ...rec,
+              terminalArrivedAt: rec.terminalArrivedAt || now,
+              expiresAt: nextExpiresAt
+            };
+            updates.push(
+              kv.put(keys[i], JSON.stringify(nextRec), {
+                expirationTtl: Math.ceil(CROWD_ARRIVED_TTL_MS / 1000)
+              })
+            );
+          }
+        });
+
+        let updatedCount = 0;
+        rawValues.forEach((rec) => {
+          if (
+            rec &&
+            now < Number(rec.expiresAt) &&
+            String(rec.subRouteId || '') === subRouteId &&
+            String(rec.direction ?? '') === direction &&
+            String(rec.plateNumb || '') === plateNumb
+          ) {
+            updatedCount++;
+          }
+        });
+
+        if (updates.length > 0) {
+          await Promise.allSettled(updates);
+        }
+
+        return jsonResponse(
+          { ok: true, updatedCount, terminalArrivedAt: now, expiresAt: nextExpiresAt },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
     }
 
     // 6. 其他路徑交給靜態資源託管

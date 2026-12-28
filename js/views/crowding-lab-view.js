@@ -9,14 +9,181 @@ window.CrowdingLabView = (() => {
   const ENABLE_ESP32_UI = false; // 暫時隱藏 ESP32 / AIoT 硬體感測介面，保留底層程式碼以便日後恢復
   const DEFAULT_VISIBLE_BUSES = 30;
 
+  const LEVEL_TO_TEXT = {
+    comfortable: '有空位',
+    moderate: '快滿座',
+    crowded: '無座擁擠'
+  };
+  const TEXT_TO_LEVEL = {
+    有空位: 'comfortable',
+    快滿座: 'moderate',
+    無座擁擠: 'crowded'
+  };
+
+  // 清掉 localStorage 中舊版擁擠度用語（微擠(有站位)、有座位）
+  function sanitizeLegacyLocalReports() {
+    try {
+      const raw = localStorage.getItem('ptbus_crowd_reports_v1');
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return;
+      let changed = false;
+      const cleaned = list.map((item) => {
+        if (!item || typeof item.note !== 'string') return item;
+        const nextNote = item.note
+          .replace(/微擠\s*[（(]有站位[）)]/g, '快滿座')
+          .replace(/有座位/g, '有空位');
+        if (nextNote !== item.note) {
+          changed = true;
+          return { ...item, note: nextNote };
+        }
+        return item;
+      });
+      if (changed) localStorage.setItem('ptbus_crowd_reports_v1', JSON.stringify(cleaned));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  sanitizeLegacyLocalReports();
+
   const localState = {
     subTab: 'crowd', // 'crowd' | 'esp32'
     selectedRouteId: '',
     selectedBusId: '',
     routeFilterQuery: '',
     noteInput: '',
-    showAllBuses: false
+    showAllBuses: false,
+    sharedReports: [],
+    sharedStatus: 'idle', // 'idle' | 'loading' | 'ok' | 'unbound' | 'error'
+    sharedError: '',
+    submitting: false,
+    loadedKey: ''
   };
+  const arriveSentKeys = new Set();
+
+  function formatRelativeTime(createdAt) {
+    const ts = Number(createdAt);
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return '剛剛';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} 分鐘前`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr} 小時前`;
+    try {
+      return new Date(ts).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '較早';
+    }
+  }
+
+  async function fetchSharedReports(container, routeId = '') {
+    if (window.location.protocol === 'file:') {
+      localState.sharedStatus = 'unbound';
+      localState.sharedError = '本機檔案模式無法連線共用擁擠回報 API';
+      updateReportsFeedDom(container);
+      return;
+    }
+    const reqKey = routeId || '__ALL__';
+    localState.sharedStatus = 'loading';
+    localState.loadedKey = reqKey;
+    updateReportsFeedDom(container);
+
+    try {
+      const qs = routeId ? `?routeId=${encodeURIComponent(routeId)}` : '';
+      const res = await fetch(`/api/crowd-reports${qs}`, { method: 'GET' });
+      if (res.status === 503) {
+        const j = await res.json().catch(() => ({}));
+        if (localState.loadedKey !== reqKey) return;
+        localState.sharedStatus = 'unbound';
+        localState.sharedError = j.error || '尚未綁定共用資料庫（CROWD_KV），目前無法同步給其他乘客';
+        localState.sharedReports = [];
+        updateReportsFeedDom(container);
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (localState.loadedKey !== reqKey) return;
+      localState.sharedReports = Array.isArray(json.reports) ? json.reports : [];
+      localState.sharedStatus = 'ok';
+      localState.sharedError = '';
+      updateReportsFeedDom(container);
+      checkAndNotifyArrivedReports(container);
+    } catch (err) {
+      if (localState.loadedKey !== reqKey) return;
+      localState.sharedStatus = 'error';
+      localState.sharedError = err?.message || '共用回報暫時無法取得';
+      updateReportsFeedDom(container);
+    }
+  }
+
+  function checkAndNotifyArrivedReports(container) {
+    if (localState.sharedStatus !== 'ok' || !localState.selectedRouteId) return;
+    const route = window.BusSimulator.getRouteById(localState.selectedRouteId);
+    if (!route) return;
+    const rStatus = window.BusSimulator.state.routeLiveStatus[route.number] || 'idle';
+    if (rStatus !== 'ok') return;
+
+    const routeBuses = getSelectedRouteBuses();
+    const now = Date.now();
+    const targets = localState.sharedReports.filter((rep) => {
+      if (!rep || rep.terminalArrivedAt || !rep.plateNumb) return false;
+      if (String(rep.routeId || '') !== String(route.id)) return false;
+      if (now >= Number(rep.expiresAt || 0)) return false;
+      const sendKey = `${rep.subRouteId}|${rep.direction}|${rep.plateNumb}`;
+      if (arriveSentKeys.has(sendKey)) return false;
+
+      const repDirStr = String(rep.direction ?? '');
+      const matched = routeBuses.find((b) => String(b.plate) === String(rep.plateNumb));
+      if (!matched) return true; // 車已消失
+
+      const busDirCode = matched.dir === 'inbound' ? '1' : '0';
+      if (repDirStr !== '' && busDirCode !== repDirStr) return true; // 已反方向
+
+      const stopIds = route.directions?.[matched.dir]?.stops || [];
+      const curSeq = Math.floor(matched.progress) + 1;
+      const termSeq = Number(rep.terminalStopSeq) || stopIds.length;
+      if (stopIds.length > 0 && curSeq >= termSeq) return true; // 已達終點站
+      return false;
+    });
+
+    targets.forEach((rep) => {
+      const subRouteId = String(rep.subRouteId || rep.routeId || '');
+      const direction = String(rep.direction ?? '0');
+      const plateNumb = String(rep.plateNumb || '');
+      const sendKey = `${subRouteId}|${direction}|${plateNumb}`;
+      arriveSentKeys.add(sendKey);
+
+      fetch('/api/crowd-reports/arrive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subRouteId, direction, plateNumb })
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (!j || !j.ok) return;
+          localState.sharedReports = localState.sharedReports.map((item) =>
+            String(item.subRouteId || item.routeId || '') === subRouteId &&
+            String(item.direction ?? '0') === direction &&
+            String(item.plateNumb || '') === plateNumb &&
+            !item.terminalArrivedAt
+              ? { ...item, terminalArrivedAt: j.terminalArrivedAt || Date.now(), expiresAt: j.expiresAt || Date.now() + 600000 }
+              : item
+          );
+          updateReportsFeedDom(container);
+        })
+        .catch(() => {
+          arriveSentKeys.delete(sendKey);
+        });
+    });
+  }
+
+  function updateReportsFeedDom(container) {
+    const feedEl = container.querySelector('#reportsFeedList');
+    if (feedEl) {
+      feedEl.innerHTML = renderReportsFeedHtml(localState.sharedReports);
+    }
+  }
 
   function getFilteredSortedRoutes() {
     const q = (localState.routeFilterQuery || '').trim().toLowerCase();
@@ -65,15 +232,25 @@ window.CrowdingLabView = (() => {
 
   function getVisibleReports(allReports) {
     const list = Array.isArray(allReports) ? allReports : [];
-    if (!localState.selectedRouteId) return list;
+    const now = Date.now();
+    const active = list.filter((rep) => rep && (!rep.expiresAt || now < Number(rep.expiresAt)));
+    if (!localState.selectedRouteId) return active;
     const activeRoute = window.BusSimulator.getRouteById(localState.selectedRouteId);
-    if (!activeRoute) return list;
-    return list.filter(
-      (rep) => String(rep.routeNumber || '') === String(activeRoute.number || '')
-    );
+    if (!activeRoute) return active;
+    return active.filter((rep) => String(rep.routeId || '') === String(activeRoute.id));
   }
 
   function renderReportsFeedHtml(allReports) {
+    if (localState.sharedStatus === 'loading') {
+      return `<div class="empty-hint" style="padding:18px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.88rem;">共用回報載入中，請稍等…</div>`;
+    }
+    if (localState.sharedStatus === 'unbound') {
+      return `<div class="empty-hint" style="padding:16px 12px;text-align:center;color:var(--brand-orange,#C06344);font-size:0.86rem;">尚未綁定共用資料庫（CROWD_KV），目前無法讀取或發佈給其他乘客。</div>`;
+    }
+    if (localState.sharedStatus === 'error') {
+      return `<div class="empty-hint" style="padding:16px 12px;text-align:center;color:var(--text-muted,#64748b);font-size:0.86rem;">暫無法取得共用回報紀錄（${escapeHtml(localState.sharedError)}）。</div>`;
+    }
+
     const reports = getVisibleReports(allReports);
     const activeRoute = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
     if (reports.length === 0) {
@@ -83,23 +260,35 @@ window.CrowdingLabView = (() => {
           : '目前尚無乘客即時回報，歡迎搭車時點擊上方回報分享車內人潮！'
       }</div>`;
     }
+    const now = Date.now();
     return reports
       .map((rep) => {
+        const levelKey = TEXT_TO_LEVEL[rep.level] || rep.level || 'comfortable';
         const cls =
-          rep.level === 'comfortable'
+          levelKey === 'comfortable'
             ? 'crowd-comfortable'
-            : rep.level === 'moderate'
+            : levelKey === 'moderate'
             ? 'crowd-moderate'
             : 'crowd-crowded';
-        const icon = window.Icons.dot(rep.level);
+        const icon = window.Icons.dot(levelKey);
+        const dirText = rep.headsign
+          ? `往 ${rep.headsign}`
+          : String(rep.direction) === '1'
+          ? '返程'
+          : '去程';
+        const relTime = formatRelativeTime(rep.createdAt);
+        const arrivedHint = rep.terminalArrivedAt
+          ? `｜已達終點，約 ${Math.max(1, Math.ceil((Number(rep.expiresAt || now) - now) / 60000))} 分後清除`
+          : '';
         return `
           <div class="report-feed-item">
             <div class="rf-left">
-              <span class="crowd-pill ${cls}">${icon} ${escapeHtml(rep.routeNumber)}路 (${escapeHtml(rep.plate)})</span>
-              <span class="rf-dir">${escapeHtml(rep.dirLabel || '')}</span>
-              <p class="rf-note">${escapeHtml(rep.note)}</p>
+              <span class="crowd-pill ${cls}">${icon} ${escapeHtml(rep.routeName || rep.routeId)}路 (${escapeHtml(rep.plateNumb || '')})</span>
+              <span class="rf-dir">${escapeHtml(dirText)}・${escapeHtml(LEVEL_TO_TEXT[levelKey] || rep.level)}</span>
+              ${rep.note ? `<p class="rf-note">${escapeHtml(rep.note)}</p>` : ''}
+              ${arrivedHint ? `<p class="rf-note" style="opacity:0.78;font-size:0.76rem;">${escapeHtml(arrivedHint.slice(1))}</p>` : ''}
             </div>
-            <span class="rf-time">${escapeHtml(rep.time)}</span>
+            <span class="rf-time">${escapeHtml(relTime)}</span>
           </div>
         `;
       })
@@ -199,6 +388,12 @@ window.CrowdingLabView = (() => {
     `;
 
     bindEvents(container);
+    if (!ENABLE_ESP32_UI || localState.subTab === 'crowd') {
+      const targetKey = localState.selectedRouteId || '__ALL__';
+      if (localState.loadedKey !== targetKey || localState.sharedStatus === 'idle') {
+        fetchSharedReports(container, localState.selectedRouteId);
+      }
+    }
   }
 
   function getSelectedRouteBuses() {
@@ -210,7 +405,7 @@ window.CrowdingLabView = (() => {
     const buses = getSortedRouteBuses(getSelectedRouteBuses());
     const visibleBuses = localState.showAllBuses ? buses : buses.slice(0, DEFAULT_VISIBLE_BUSES);
     const selectedBus = buses.find((b) => b.id === localState.selectedBusId) || buses[0];
-    const reports = window.BusSimulator.state.crowdReports;
+    const reports = localState.sharedReports;
     const filteredRoutes = getFilteredSortedRoutes();
     const activeRoute = localState.selectedRouteId ? window.BusSimulator.getRouteById(localState.selectedRouteId) : null;
     const rStatus = activeRoute ? window.BusSimulator.state.routeLiveStatus[activeRoute.number] || 'idle' : 'idle';
@@ -274,7 +469,7 @@ window.CrowdingLabView = (() => {
             <button class="crowd-vote-btn vote-moderate" data-vote="moderate">
               <span class="vote-emoji">${window.Icons.dot('moderate')}</span>
               <strong>快滿座</strong>
-              <small>僅剩零星座位，即將客滿</small>
+              <small>零星座位，即將客滿</small>
             </button>
             <button class="crowd-vote-btn vote-crowded" data-vote="crowded">
               <span class="vote-emoji">${window.Icons.dot('crowded')}</span>
@@ -532,14 +727,64 @@ window.CrowdingLabView = (() => {
       }
 
       container.querySelectorAll('.crowd-vote-btn[data-vote]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
+          if (localState.submitting) return;
           const busId = container.querySelector('#reportBusSelect')?.value || localState.selectedBusId;
-          const level = btn.dataset.vote;
-          const ok = window.BusSimulator.submitCrowdReport(busId, level, localState.noteInput);
-          if (ok) {
+          const bus = getSelectedRouteBuses().find((b) => b.id === busId);
+          const route = bus ? window.BusSimulator.getRouteById(bus.routeId) : null;
+          if (!bus || !route) {
+            window.AppStore.showToast('請先選擇路線與行駛中班次');
+            return;
+          }
+          const levelKey = btn.dataset.vote;
+          const levelText = LEVEL_TO_TEXT[levelKey];
+          if (!levelText) return;
+
+          const dirObj = route.directions?.[bus.dir] || {};
+          const stopIds = dirObj.stops || [];
+          const payload = {
+            routeId: String(route.id),
+            subRouteId: String(route.subRouteId || route.number || route.id),
+            routeName: String(route.number),
+            direction: bus.dir === 'inbound' ? '1' : '0',
+            headsign: String(dirObj.destination || ''),
+            plateNumb: String(bus.plate || ''),
+            level: levelText,
+            note: String(localState.noteInput || '').trim(),
+            terminalStopSeq: stopIds.length > 0 ? stopIds.length : null
+          };
+
+          localState.submitting = true;
+          try {
+            const res = await fetch('/api/crowd-reports', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (res.status === 503) {
+              localState.sharedStatus = 'unbound';
+              updateReportsFeedDom(container);
+              window.AppStore.showToast('尚未綁定 CROWD_KV，此回報無法分享給其他乘客');
+              return;
+            }
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.ok) {
+              window.AppStore.showToast(json.error || '回報送出失敗，請稍後再試');
+              return;
+            }
             localState.noteInput = '';
-            window.AppStore.showToast('感謝回報！已即時更新該班車的擁擠度標籤');
-            render(container);
+            const noteInputEl = container.querySelector('#reportNoteInput');
+            if (noteInputEl) noteInputEl.value = '';
+            if (json.report) {
+              localState.sharedReports = [json.report, ...localState.sharedReports];
+            }
+            localState.sharedStatus = 'ok';
+            window.AppStore.showToast('感謝回報！已即時分享給其他乘客');
+            updateReportsFeedDom(container);
+          } catch {
+            window.AppStore.showToast('連線失敗，回報未送出');
+          } finally {
+            localState.submitting = false;
           }
         });
       });
@@ -680,8 +925,9 @@ window.CrowdingLabView = (() => {
       showMoreWrap.innerHTML = renderShowMoreHtml(buses.length);
     }
     if (feedEl) {
-      feedEl.innerHTML = renderReportsFeedHtml(window.BusSimulator.state.crowdReports);
+      feedEl.innerHTML = renderReportsFeedHtml(localState.sharedReports);
     }
+    checkAndNotifyArrivedReports(container);
   }
 
   function escapeHtml(str) {

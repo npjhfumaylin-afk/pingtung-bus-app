@@ -79,6 +79,20 @@ window.NearbyView = (() => {
     return list;
   }
 
+  function isValidPingtungCoord(lat, lng) {
+    const la = Number(lat);
+    const ln = Number(lng);
+    return (
+      Number.isFinite(la) &&
+      Number.isFinite(ln) &&
+      !(la === 0 && ln === 0) &&
+      la >= 21.8 &&
+      la <= 23.0 &&
+      ln >= 120.3 &&
+      ln <= 121.0
+    );
+  }
+
   function mergeNearbyStations() {
     const baseLocal = window.BusSimulator.findNearbyStops(
       localState.lat,
@@ -86,63 +100,83 @@ window.NearbyView = (() => {
       localState.radiusMeters
     );
 
-    const byStopName = new Map(); // normName -> Array<stationRec>（同名且距離 <= 150m 才合併）
+    const byStationId = new Map();
+    const byStopName = new Map(); // fallback: normName -> Array<stationRec>（同名且距離 <= 150m 才合併）
+    const groups = [];
 
-    const addStation = (name, area, distance, extraRoutes = [], isRemote = false, lat = null, lng = null) => {
+    const addStation = (name, area, distance, extraRoutes = [], isRemote = false, lat = null, lng = null, stationId = '') => {
       const key = normName(name);
       if (!key) return;
       const nLat = Number(lat);
       const nLng = Number(lng);
-      const hasCoord = Number.isFinite(nLat) && Number.isFinite(nLng);
+      const hasCoord = isValidPingtungCoord(nLat, nLng);
+      const sidKey = String(stationId || '').trim();
+      const computedDist =
+        hasCoord && window.BusSimulator?.haversineMeters
+          ? Math.round(window.BusSimulator.haversineMeters(localState.lat, localState.lng, nLat, nLng))
+          : Math.round(Number(distance) || 0);
+      if (!Number.isFinite(computedDist) || computedDist < 0) return;
 
-      let group = byStopName.get(key);
-      if (!group) {
-        group = [];
-        byStopName.set(key, group);
-      }
+      // 1. 優先以 StationID 分組
+      let rec = sidKey ? byStationId.get(sidKey) : null;
 
-      // 僅在「同名且兩站實際距離 <= 150m」時合併成同一張站牌卡
-      let rec = null;
-      for (let i = 0; i < group.length; i++) {
-        const cand = group[i];
-        if (hasCoord && cand.hasCoord && window.BusSimulator?.haversineMeters) {
-          if (window.BusSimulator.haversineMeters(nLat, nLng, cand.lat, cand.lng) <= 150) {
+      // 2. 若缺 StationID，則以「同名且距離 <= 150m」合併成同一組
+      if (!rec) {
+        const group = byStopName.get(key) || [];
+        for (let i = 0; i < group.length; i++) {
+          const cand = group[i];
+          if (hasCoord && cand.hasCoord && window.BusSimulator?.haversineMeters) {
+            if (window.BusSimulator.haversineMeters(nLat, nLng, cand.lat, cand.lng) <= 150) {
+              rec = cand;
+              break;
+            }
+          } else if (Math.abs(computedDist - cand.distance) <= 150) {
             rec = cand;
             break;
           }
-        } else if (Math.abs(distance - cand.distance) <= 150) {
-          rec = cand;
-          break;
         }
       }
 
       if (!rec) {
         rec = {
+          stationId: sidKey,
           stop: { name, area: area || '屏東縣' },
-          distance,
+          distance: computedDist,
+          minDistance: computedDist,
           lat: hasCoord ? nLat : null,
           lng: hasCoord ? nLng : null,
           hasCoord,
           isRemoteDistance: isRemote,
           passing: []
         };
-        group.push(rec);
-      }
-      // 真實 TDX 站牌座標距離優先於本地線性內插座標，避免假內插距離覆蓋真實站距
-      if (isRemote && !rec.isRemoteDistance) {
-        rec.distance = distance;
-        rec.isRemoteDistance = true;
-        if (hasCoord) {
-          rec.lat = nLat;
-          rec.lng = nLng;
-          rec.hasCoord = true;
+        groups.push(rec);
+        if (sidKey) byStationId.set(sidKey, rec);
+        const nb = byStopName.get(key) || [];
+        nb.push(rec);
+        byStopName.set(key, nb);
+      } else {
+        if (!rec.stationId && sidKey) {
+          rec.stationId = sidKey;
+          byStationId.set(sidKey, rec);
         }
-      } else if (isRemote === rec.isRemoteDistance && distance < rec.distance) {
-        rec.distance = distance;
-        if (hasCoord) {
-          rec.lat = nLat;
-          rec.lng = nLng;
-          rec.hasCoord = true;
+        // 每組距離一律取真實座標中距離使用者最近的那一支（min distance）
+        if (isRemote && !rec.isRemoteDistance) {
+          rec.distance = computedDist;
+          rec.minDistance = computedDist;
+          rec.isRemoteDistance = true;
+          if (hasCoord) {
+            rec.lat = nLat;
+            rec.lng = nLng;
+            rec.hasCoord = true;
+          }
+        } else if (isRemote === rec.isRemoteDistance && computedDist < rec.distance) {
+          rec.distance = computedDist;
+          rec.minDistance = computedDist;
+          if (hasCoord) {
+            rec.lat = nLat;
+            rec.lng = nLng;
+            rec.hasCoord = true;
+          }
         }
       }
 
@@ -179,21 +213,19 @@ window.NearbyView = (() => {
     };
 
     baseLocal.forEach((item) => {
-      addStation(item.stop.name, item.stop.area, item.distance, [], false, item.stop.lat, item.stop.lng);
+      if (!isValidPingtungCoord(item.stop?.lat, item.stop?.lng)) return;
+      addStation(item.stop.name, item.stop.area, item.distance, [], false, item.stop.lat, item.stop.lng, item.stop.stationId || '');
     });
 
     const curKey = `${localState.lat.toFixed(4)},${localState.lng.toFixed(4)},${localState.radiusMeters}`;
     if (localState.remoteKey === curKey && Array.isArray(localState.remoteStations)) {
       localState.remoteStations.forEach((st) => {
-        addStation(st.name, '屏東縣', st.distance, st.routes || [], true, st.lat, st.lng);
+        if (!isValidPingtungCoord(st.lat, st.lng)) return;
+        addStation(st.name, '屏東縣', st.distance, st.routes || [], true, st.lat, st.lng, st.stationId || '');
       });
     }
 
-    const flat = [];
-    byStopName.forEach((group) => {
-      group.forEach((item) => flat.push(item));
-    });
-    return flat.sort((a, b) => a.distance - b.distance);
+    return groups.sort((a, b) => a.distance - b.distance);
   }
 
   function renderNearbySkeletonHtml() {
@@ -509,7 +541,7 @@ window.NearbyView = (() => {
             localState.showAllStops = false;
             localState.locationLabel = '您的真實 GPS 位置';
             const inferredTownship = saveRealGpsLocation(localState.lat, localState.lng);
-            const accText = localState.gpsAccuracy !== null ? `｜誤差約 ±${localState.gpsAccuracy} m` : '';
+            const accText = localState.gpsAccuracy !== null ? `｜誤差約 ±${localState.gpsAccuracy} m` : '｜誤差約 -- m';
             localState.gpsStatus = `座標 ${localState.lat.toFixed(5)}, ${localState.lng.toFixed(5)}（${inferredTownship}）${accText}`;
             render(container);
           },

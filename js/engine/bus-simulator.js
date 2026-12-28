@@ -897,7 +897,17 @@ window.BusSimulator = (() => {
       if (!stop) return;
       const slat = Number(stop.lat);
       const slng = Number(stop.lng);
-      if (!Number.isFinite(slat) || !Number.isFinite(slng)) return;
+      if (
+        !Number.isFinite(slat) ||
+        !Number.isFinite(slng) ||
+        (slat === 0 && slng === 0) ||
+        slat < 21.8 ||
+        slat > 23.0 ||
+        slng < 120.3 ||
+        slng > 121.0
+      ) {
+        return;
+      }
       // 排除 routes-index.json 尚未取得真實座標的占位點（22.6693, 120.4862），避免把外鄉鎮站牌如小灣誤算成在屏東車站旁
       if (stop.isPlaceholderCoord) return;
       if (

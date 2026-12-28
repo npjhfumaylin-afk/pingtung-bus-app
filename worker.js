@@ -1147,29 +1147,64 @@ export default {
             },
             {
               key: 'interStations',
-              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/NearBy?$spatialFilter=${spatial}&$format=JSON`
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/InterCity?$spatialFilter=${spatial}&$format=JSON`
             }
           ]);
           errors = epErrs || [];
 
-          const byName = new Map();
+          const isValidPingtungCoord = (la, ln) =>
+            Number.isFinite(la) &&
+            Number.isFinite(ln) &&
+            !(la === 0 && ln === 0) &&
+            la >= 21.8 &&
+            la <= 23.0 &&
+            ln >= 120.3 &&
+            ln <= 121.0;
+
+          const byStationId = new Map();
+          const byNameBuckets = new Map(); // fallback: 同名且距離 <= 150m 才合併
+          const groups = [];
+
           const ingest = (list, tdxType) => {
             toArray(list).forEach((st) => {
               const name = String(st?.StationName?.Zh_tw || '').trim();
+              const stationId = String(st?.StationID || st?.StationUID || '').trim();
               const sLat = Number(st?.StationPosition?.PositionLat);
               const sLng = Number(st?.StationPosition?.PositionLon);
-              if (!name || !Number.isFinite(sLat) || !Number.isFinite(sLng)) return;
+              if (!name || !isValidPingtungCoord(sLat, sLng)) return;
               const dist = haversineM(lat, lng, sLat, sLng);
               if (dist > radius + 50) return;
-              if (!byName.has(name)) {
-                byName.set(name, { name, lat: sLat, lng: sLng, distance: dist, routes: new Set() });
+
+              let rec = stationId ? byStationId.get(stationId) : null;
+              if (!rec) {
+                const nameBucket = byNameBuckets.get(name) || [];
+                for (let i = 0; i < nameBucket.length; i++) {
+                  const cand = nameBucket[i];
+                  if (haversineM(sLat, sLng, cand.lat, cand.lng) <= 150) {
+                    rec = cand;
+                    break;
+                  }
+                }
               }
-              const rec = byName.get(name);
-              if (dist < rec.distance) {
-                rec.distance = dist;
-                rec.lat = sLat;
-                rec.lng = sLng;
+              if (!rec) {
+                rec = { stationId, name, lat: sLat, lng: sLng, distance: dist, routes: new Set() };
+                groups.push(rec);
+                if (stationId) byStationId.set(stationId, rec);
+                const nb = byNameBuckets.get(name) || [];
+                nb.push(rec);
+                byNameBuckets.set(name, nb);
+              } else {
+                if (!rec.stationId && stationId) {
+                  rec.stationId = stationId;
+                  byStationId.set(stationId, rec);
+                }
+                if (dist < rec.distance) {
+                  rec.distance = dist;
+                  rec.lat = sLat;
+                  rec.lng = sLng;
+                }
               }
+
               toArray(st?.Stops).forEach((sp) => {
                 const rn = String(sp?.RouteName?.Zh_tw || '').trim();
                 if (rn) rec.routes.add(`${tdxType}:${rn}`);
@@ -1180,8 +1215,9 @@ export default {
           ingest(data.cityStations, 'City');
           ingest(data.interStations, 'InterCity');
 
-          stations = Array.from(byName.values())
+          stations = groups
             .map((r) => ({
+              stationId: r.stationId || '',
               name: r.name,
               lat: r.lat,
               lng: r.lng,

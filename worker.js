@@ -127,6 +127,10 @@ function buildSingleRouteLiveEndpoints(type, routeName) {
       {
         key: 'interBus',
         url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/InterCity?$filter=${encoded}&$format=JSON`
+      },
+      {
+        key: 'interNear',
+        url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeNearStop/InterCity?$filter=${encoded}&$format=JSON`
       }
     ];
   }
@@ -138,6 +142,10 @@ function buildSingleRouteLiveEndpoints(type, routeName) {
     {
       key: 'cityBus',
       url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/PingtungCounty?$filter=${encoded}&$format=JSON`
+    },
+    {
+      key: 'cityNear',
+      url: `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeNearStop/City/PingtungCounty?$filter=${encoded}&$format=JSON`
     }
   ];
 }
@@ -372,6 +380,13 @@ async function fetchEbusLiveNormalized(routeName, typeHint = 'City') {
       PlateNumb: String(b.BusId).trim(),
       Direction: Number(b.GoBack) === 2 ? 1 : 0,
       DutyStatus: 1, // ebus 0 為正常營運中，正規化為 1 以相容前端幽靈車過濾
+      StopSequence: Number(b.SeqNo || b.StopSeq) || null,
+      A2EventType:
+        b.EventType !== undefined && b.EventType !== null && b.EventType !== ''
+          ? Number(b.EventType)
+          : b.A2EventType !== undefined && b.A2EventType !== null && b.A2EventType !== ''
+          ? Number(b.A2EventType)
+          : null,
       BusPosition: {
         PositionLat: Number(b.Latitude),
         PositionLon: Number(b.Longitude)

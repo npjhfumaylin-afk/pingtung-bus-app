@@ -472,9 +472,11 @@ window.RouteView = (() => {
         const badgeText = isLast ? '終點站' : eta?.statusText || '--';
         const etaBadge = `<span class="${badgeCls}">${badgeText}</span>`;
 
-        const isValidEtaForCrowd = window.BusSimulator.canShowCrowdingForEta
-          ? window.BusSimulator.canShowCrowdingForEta(eta, isLast)
-          : false;
+        const isValidEtaForCrowd =
+          !eta?.isPassed &&
+          (window.BusSimulator.canShowCrowdingForEta
+            ? window.BusSimulator.canShowCrowdingForEta(eta, isLast)
+            : false);
         const busCrowd = isValidEtaForCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
 
         return `
@@ -1260,9 +1262,11 @@ window.RouteView = (() => {
         }
         const subEl = row.querySelector('.tl-stop-sub');
         if (subEl && eta) {
-          const isValidCrowd = window.BusSimulator.canShowCrowdingForEta
-            ? window.BusSimulator.canShowCrowdingForEta(eta, false)
-            : false;
+          const isValidCrowd =
+            !eta.isPassed &&
+            (window.BusSimulator.canShowCrowdingForEta
+              ? window.BusSimulator.canShowCrowdingForEta(eta, false)
+              : false);
           const busCrowd = isValidCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
           const stopObj = stops[sid];
           subEl.innerHTML = `

@@ -133,17 +133,25 @@ window.BusSimulator = (() => {
   function lookupTdxEta(route, dir, stopObj) {
     if (!route || !stopObj) return null;
     const normName = normalizeStopName(stopObj.name);
-    const routeKeys = [route.number];
-    if (route.parentRoute && route.parentRoute !== route.number) {
-      routeKeys.push(route.parentRoute);
+    // 嚴格依子路線查詢，避免 8238A 混入 8238 / 8238B 的預估時間
+    const exactSubKey = `${route.number}|${dir}|${normName}`;
+    if (state.tdxEtaMap[exactSubKey]) return state.tdxEtaMap[exactSubKey];
+    if (stopObj.id && state.tdxEtaMap[`${route.number}|${dir}|#ID:${stopObj.id}`]) {
+      return state.tdxEtaMap[`${route.number}|${dir}|#ID:${stopObj.id}`];
     }
-    for (const rk of routeKeys) {
-      const exactKey = `${rk}|${dir}|${normName}`;
-      if (state.tdxEtaMap[exactKey]) return state.tdxEtaMap[exactKey];
-      // 若 StopID 有對應也嘗試
-      if (stopObj.id && state.tdxEtaMap[`${rk}|${dir}|#ID:${stopObj.id}`]) {
-        return state.tdxEtaMap[`${rk}|${dir}|#ID:${stopObj.id}`];
+    if (route.subRouteId) {
+      const subIdKey = `SUBID:${route.subRouteId}|${dir}|${normName}`;
+      if (state.tdxEtaMap[subIdKey]) return state.tdxEtaMap[subIdKey];
+      if (stopObj.id && state.tdxEtaMap[`SUBID:${route.subRouteId}|${dir}|#ID:${stopObj.id}`]) {
+        return state.tdxEtaMap[`SUBID:${route.subRouteId}|${dir}|#ID:${stopObj.id}`];
       }
+    }
+    // 僅當此路線完全沒有子路線專屬資料時，才退回母路線（且母路線需無其他支線衝突）
+    if (route.parentRoute && route.parentRoute !== route.number) {
+      const subMarker = `SUBMETA:${route.number}|${dir}`;
+      if (state.tdxEtaMap[subMarker]) return null;
+      const parentKey = `${route.parentRoute}|${dir}|${normName}`;
+      if (state.tdxEtaMap[parentKey]) return state.tdxEtaMap[parentKey];
     }
     return null;
   }
@@ -193,11 +201,12 @@ window.BusSimulator = (() => {
     const stopIds = route.directions[dir]?.stops || [];
     const usedPlates = new Set(result.map((b) => b.plate));
 
-    // 若某站牌顯示「進站中」(<= 60秒)，但 RealTimeByFrequency 沒對應到車子，自動補一台定位在該站序旁的動態公車
+    // 若某站牌顯示「進站中」(<= 60秒)，但 RealTimeByFrequency 沒對應到車子，且前方沒有唯一線上車已超過該站，才補一台動態公車
     for (let idx = 0; idx < stopIds.length; idx++) {
       const s = stops[stopIds[idx]];
       const entry = lookupTdxEta(route, dir, s);
       if (!entry || typeof entry.estimateSec !== 'number' || entry.estimateSec > 60) continue;
+      if (result.length > 0 && result.every((b) => Math.floor(b.progress) > idx)) continue;
 
       const hasNearbyBus = result.some(
         (b) => Math.abs(b.progress - idx) <= 1.2 || (entry.plate && b.plate === entry.plate)
@@ -582,11 +591,33 @@ window.BusSimulator = (() => {
       }
       const tdx = lookupTdxEta(route, dir, stopObj);
       const dirActiveBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
-      const matchingBus =
-        (tdx && tdx.plate && dirActiveBuses.find((b) => b.plate === tdx.plate)) ||
-        dirActiveBuses[0] ||
-        null;
       const hasOperatingBus = dirActiveBuses.length > 0;
+
+      // 若本子路線+方向所有線上車輛的站序都已大於某站（後方無車），強制標示「已過站」並隱藏擁擠度
+      const allBusesPassedThisStop =
+        hasOperatingBus &&
+        dirActiveBuses.every((b) => {
+          const bStopIdx = Math.floor(b.progress);
+          return bStopIdx > stopIndex || (b.a2EventType === 0 && bStopIdx >= stopIndex);
+        });
+      if (allBusesPassedThisStop && (!tdx || !tdx.nextBusTime || tdx.stopStatus !== 1)) {
+        return {
+          minutes: 999,
+          statusText: '已過站',
+          badgeKind: 'due',
+          stopStatus: 3,
+          isArriving: false,
+          isAtStop: false,
+          isPassed: true,
+          bus: null
+        };
+      }
+
+      // 僅匹配尚未過站（或車牌完全吻合）之車輛，不可硬塞已過站的前車
+      const matchingBus =
+        (tdx && tdx.plate && dirActiveBuses.find((b) => b.plate === tdx.plate && Math.floor(b.progress) <= stopIndex)) ||
+        dirActiveBuses.find((b) => Math.floor(b.progress) <= stopIndex) ||
+        null;
 
       if (tdx) {
         // 1. 有即時秒數 EstimateTime（StopStatus === 0 且非負秒數，非阻擋狀態）
@@ -928,6 +959,7 @@ window.BusSimulator = (() => {
     allEtas.forEach((item) => {
       const baseName = item?.RouteName?.Zh_tw;
       const subName = item?.SubRouteName?.Zh_tw;
+      const subRouteId = item?.SubRouteID ? String(item.SubRouteID).trim() : '';
       const dir = Number(item?.Direction) === 1 ? 'inbound' : 'outbound';
       const sName = normalizeStopName(item?.StopName?.Zh_tw);
       const stopId = item?.StopID ? String(item.StopID).trim() : '';
@@ -955,6 +987,8 @@ window.BusSimulator = (() => {
         estimateSec: parseEstimateSec(item.EstimateTime),
         nextBusTime: nextTime,
         plate,
+        subRouteId,
+        subName: subName || '',
         updateTime: item.UpdateTime || ''
       };
 
@@ -964,10 +998,44 @@ window.BusSimulator = (() => {
         }
       };
 
-      if (subName && sName) setBest(`${subName}|${dir}|${sName}`);
-      if (baseName && sName) setBest(`${baseName}|${dir}|${sName}`);
-      if (subName && stopId) setBest(`${subName}|${dir}|#ID:${stopId}`);
-      if (baseName && stopId) setBest(`${baseName}|${dir}|#ID:${stopId}`);
+      // 嚴格區分 SubRouteName / SubRouteID，禁止子路線 (8238A) 覆寫母路線 (8238) 或彼此混用
+      if (subName) {
+        nextEtaMap[`SUBMETA:${subName}|${dir}`] = true;
+        if (sName) setBest(`${subName}|${dir}|${sName}`);
+        if (stopId) setBest(`${subName}|${dir}|#ID:${stopId}`);
+      } else if (baseName) {
+        if (sName) setBest(`${baseName}|${dir}|${sName}`);
+        if (stopId) setBest(`${baseName}|${dir}|#ID:${stopId}`);
+      }
+      if (subRouteId) {
+        if (sName) setBest(`SUBID:${subRouteId}|${dir}|${sName}`);
+        if (stopId) setBest(`SUBID:${subRouteId}|${dir}|#ID:${stopId}`);
+      }
+    });
+
+    // 建立 RealTimeNearStop 查找表（含 1-based StopSequence 與 A2EventType：0=離站 / 1=進站）
+    const nearStopByPlate = new Map();
+    const allNear = [...toArray(json.data?.cityNear), ...toArray(json.data?.interNear)];
+    allNear.forEach((n) => {
+      const plate = n?.PlateNumb ? String(n.PlateNumb).trim() : '';
+      if (!plate || plate === '-1') return;
+      const subName = String(n?.SubRouteName?.Zh_tw || n?.RouteName?.Zh_tw || '').trim();
+      const dir = Number(n?.Direction) === 1 ? 'inbound' : 'outbound';
+      const seq = Number(n?.StopSequence);
+      const evtRaw = n?.A2EventType;
+      const a2EventType =
+        evtRaw !== undefined && evtRaw !== null && evtRaw !== '' ? Number(evtRaw) : null;
+      const key = `${subName}|${dir}|${plate}`;
+      const prev = nearStopByPlate.get(key);
+      const ts = n?.GPSTime || n?.UpdateTime || '';
+      if (!prev || (ts && (!prev.ts || new Date(ts).getTime() >= new Date(prev.ts).getTime()))) {
+        nearStopByPlate.set(key, {
+          stopSeq: Number.isFinite(seq) && seq >= 1 ? seq : null,
+          a2EventType: a2EventType === 0 || a2EventType === 1 ? a2EventType : null,
+          stopName: normalizeStopName(n?.StopName?.Zh_tw),
+          ts
+        });
+      }
     });
 
     const nextTdxBuses = mergeOnly ? state.tdxBuses.filter((b) => {
@@ -986,16 +1054,36 @@ window.BusSimulator = (() => {
       }
 
       const rName = b?.SubRouteName?.Zh_tw || b?.RouteName?.Zh_tw;
-      const route = routes.find((r) => r.number === rName) || routes.find((r) => r.number === b?.RouteName?.Zh_tw);
+      // 嚴格對應 SubRouteName（如 8238A），不可把 8238A 錯掛到 8238
+      const route =
+        routes.find((r) => r.number === rName) ||
+        (!b?.SubRouteName?.Zh_tw ? routes.find((r) => r.number === b?.RouteName?.Zh_tw) : null);
       if (!route || !b?.BusPosition || !b?.PlateNumb || seenPlates.has(b.PlateNumb)) return;
       seenPlates.add(b.PlateNumb);
       const dir = Number(b.Direction) === 1 ? 'inbound' : 'outbound';
       const stopIds = route.directions[dir]?.stops || [];
       if (stopIds.length === 0) return;
 
-      // 依真實站牌 GPS 座標找最近站點 index；若站牌尚無真實座標，則改用同車牌 ETA 的最小倒數站點推測位置，避免卡在 index 0
-      let nearestIdx = -1;
-      if (hasRealStopCoords(stopIds)) {
+      // 優先讀取 RealTimeNearStop / eBus 提供的 1-based StopSequence 與 A2EventType（0=離站、1=進站）
+      const nearInfo =
+        nearStopByPlate.get(`${route.number}|${dir}|${b.PlateNumb}`) ||
+        nearStopByPlate.get(`${b?.RouteName?.Zh_tw || ''}|${dir}|${b.PlateNumb}`) ||
+        null;
+      const rawSeq = Number(b?.StopSequence) || (nearInfo?.stopSeq || 0);
+      const rawEvt =
+        b?.A2EventType !== undefined && b?.A2EventType !== null && b?.A2EventType !== ''
+          ? Number(b.A2EventType)
+          : nearInfo?.a2EventType ?? null;
+      const a2EventType = rawEvt === 0 || rawEvt === 1 ? rawEvt : null;
+
+      let baseIdx = -1;
+      if (rawSeq >= 1 && rawSeq <= stopIds.length) {
+        baseIdx = rawSeq - 1; // TDX/eBus StopSequence 為 1-based，轉陣列 0-based 索引須減 1
+      } else if (nearInfo?.stopName) {
+        baseIdx = stopIds.findIndex((sid) => normalizeStopName(stops[sid]?.name) === nearInfo.stopName);
+      }
+
+      if (baseIdx === -1 && hasRealStopCoords(stopIds)) {
         let nearestDist = Infinity;
         stopIds.forEach((sid, idx) => {
           const s = stops[sid];
@@ -1003,30 +1091,34 @@ window.BusSimulator = (() => {
           const d = haversineMeters(b.BusPosition.PositionLat, b.BusPosition.PositionLon, s.lat, s.lng);
           if (d < nearestDist) {
             nearestDist = d;
-            nearestIdx = idx;
+            baseIdx = idx;
           }
         });
       }
 
-      if (nearestIdx === -1) {
+      if (baseIdx === -1) {
         let minEst = Infinity;
         stopIds.forEach((sid, idx) => {
           const s = stops[sid];
           if (!s) return;
           const norm = normalizeStopName(s.name);
-          const e =
-            nextEtaMap[`${route.number}|${dir}|${norm}`] ||
-            nextEtaMap[`${route.parentRoute || route.number}|${dir}|${norm}`];
+          const e = nextEtaMap[`${route.number}|${dir}|${norm}`];
           if (e && e.plate === b.PlateNumb && typeof e.estimateSec === 'number' && e.estimateSec < minEst) {
             minEst = e.estimateSec;
-            nearestIdx = idx;
+            baseIdx = idx;
           }
         });
       }
 
-      if (nearestIdx === -1) {
+      if (baseIdx === -1) {
         return; // 無法精準定位站序時不要預設塞到 index 0
       }
+
+      // A2EventType === 0 代表已「離站」，移到該站與下一站之間 (+0.5)，不要停在原站
+      const progress =
+        a2EventType === 0 && baseIdx < stopIds.length - 1
+          ? Math.min(stopIds.length - 1.01, baseIdx + 0.5)
+          : baseIdx;
 
       const estCrowd = estimateCrowdByContext(route.number, route.name);
       const latestRep = findLatestReportForBus(route.number, b.PlateNumb);
@@ -1040,7 +1132,9 @@ window.BusSimulator = (() => {
         parentRoute: route.parentRoute || route.number,
         plate: b.PlateNumb,
         dir,
-        progress: nearestIdx,
+        progress,
+        stopIdx: baseIdx,
+        a2EventType,
         hasRealCoords: true,
         isFreshOperating: true,
         lat: b.BusPosition.PositionLat,

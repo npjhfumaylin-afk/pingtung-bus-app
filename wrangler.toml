@@ -17,7 +17,7 @@ run_worker_first = ["/api/*"]
 #   npx wrangler secret put TDX_CLIENT_ID
 #   npx wrangler secret put TDX_CLIENT_SECRET
 
-# 擁擠回報共用 KV 資料庫（建立後填入真實 id 並取消註解，或在 Cloudflare Dashboard 手動綁定變數名 CROWD_KV）
-# [[kv_namespaces]]
-# binding = "CROWD_KV"
-# id = "YOUR_KV_NAMESPACE_ID"
+# 擁擠回報共用 KV 資料庫
+[[kv_namespaces]]
+binding = "CROWD_KV"
+id = "c0854ff6bf044db38be2560229418a01"

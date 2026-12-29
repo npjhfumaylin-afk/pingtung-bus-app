@@ -686,6 +686,11 @@ window.PlannerView = (() => {
                     <div class="transfer-legs">
                       <div><span class="transfer-leg-num">1</span> 搭 <b>${escapeAttr(tr.leg1.route.number)} 路</b>：${escapeAttr(tr.leg1.fromStop.name)} → ${escapeAttr(tr.transferStop.name)}（共 ${tr.leg1.stopCount} 站・約 ${tr.leg1.rideMins} 分）</div>
                       <div><span class="transfer-leg-num">2</span> 轉 <b>${escapeAttr(tr.leg2.route.number)} 路</b>：${escapeAttr(tr.transferStop.name)} → ${escapeAttr(tr.leg2.toStop.name)}（共 ${tr.leg2.stopCount} 站・約 ${tr.leg2.rideMins} 分）</div>
+                      ${
+                        Array.isArray(tr.altTransferStops) && tr.altTransferStops.length > 0
+                          ? `<div style="opacity:0.78;font-size:12px;">亦可於 ${tr.altTransferStops.map((s) => escapeAttr(s)).join('、')} 轉乘</div>`
+                          : ''
+                      }
                     </div>
 
                     <div class="it-footer-row">

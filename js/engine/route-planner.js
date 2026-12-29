@@ -916,9 +916,9 @@ window.RoutePlanner = (() => {
           bucket = [];
           reachableFromOrigin.set(tNorm, bucket);
         }
-        // 同一「站名＋聚落」最多保留 3 條第一段路線，避免某聚落把另一聚落的 3 個名額吃光
+        // 同一「站名＋聚落」最多保留 6 條第一段路線，兼顧效能與替代路線覆蓋率
         const sameClusterCount = bucket.filter((x) => x.nodeA.clusterId === nodeA.clusterId).length;
-        if (sameClusterCount < 3 && !bucket.some((x) => x.rd.route.id === rd.route.id && x.nodeA.clusterId === nodeA.clusterId)) {
+        if (sameClusterCount < 6 && !bucket.some((x) => x.rd.route.id === rd.route.id && x.nodeA.clusterId === nodeA.clusterId)) {
           bucket.push({ rd, iFrom, t1, tNorm, leg1Stops: t1 - iFrom, nodeA });
         }
       }
@@ -1029,13 +1029,42 @@ window.RoutePlanner = (() => {
 
     transfers.sort((a, b) => {
       if (a.totalMins !== b.totalMins) return a.totalMins - b.totalMins;
-      return a.totalStops - b.totalStops;
+      if (a.totalStops !== b.totalStops) return a.totalStops - b.totalStops;
+      if (a.transferWalkMeters !== b.transferWalkMeters) return a.transferWalkMeters - b.transferWalkMeters;
+      const aHub = UNIQUE_HUB_RE.test(normalizeStopName(a.transferStop?.name || '')) ? 0 : 1;
+      const bHub = UNIQUE_HUB_RE.test(normalizeStopName(b.transferStop?.name || '')) ? 0 : 1;
+      if (aHub !== bHub) return aHub - bHub;
+      if (a.leg1.stopCount !== b.leg1.stopCount) return a.leg1.stopCount - b.leg1.stopCount;
+      const r1Cmp = String(a.leg1.route.number).localeCompare(String(b.leg1.route.number), 'zh-Hant', { numeric: true });
+      if (r1Cmp !== 0) return r1Cmp;
+      return String(a.leg2.route.number).localeCompare(String(b.leg2.route.number), 'zh-Hant', { numeric: true });
     });
+
+    // 同組「(第 1 段路線, 第 2 段路線)」於多個重疊站皆可轉乘時，僅保留 1 筆最佳轉乘站卡片，
+    // 並將其餘可換站收進 altTransferStops，避免同一路線對洗版排擠其他替代路線。
+    const dedupedTransfers = [];
+    const bestByRoutePair = new Map();
+    for (let i = 0; i < transfers.length; i++) {
+      const tr = transfers[i];
+      const pairKey = `${tr.leg1.route.id}::${tr.leg2.route.id}`;
+      const existing = bestByRoutePair.get(pairKey);
+      if (!existing) {
+        tr.altTransferStops = [];
+        bestByRoutePair.set(pairKey, tr);
+        dedupedTransfers.push(tr);
+      } else {
+        const altName = String(tr.transferStop?.name || '').trim();
+        const mainName = String(existing.transferStop?.name || '').trim();
+        if (altName && altName !== mainName && !existing.altTransferStops.includes(altName) && existing.altTransferStops.length < 3) {
+          existing.altTransferStops.push(altName);
+        }
+      }
+    }
 
     const transferMs = nowFn() - tTransferStart;
     const result = {
       direct,
-      transfers: transfers.slice(0, 18),
+      transfers: dedupedTransfers.slice(0, 24),
       hasDeferredTransfers: false
     };
 

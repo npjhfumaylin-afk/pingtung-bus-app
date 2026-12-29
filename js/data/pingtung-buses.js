@@ -74,9 +74,9 @@ window.PINGTUNG_DATA = (() => {
     XIAOWAN: { name: '小灣(墾丁)', lat: 21.9412, lng: 120.8035, area: '恆春鎮' }
   };
 
-  // 先註冊所有共用錨點站牌
+  // 先註冊所有共用錨點站牌（真實座標）
   Object.entries(anchors).forEach(([id, info]) => {
-    stops[id] = { id, ...info };
+    stops[id] = { id, ...info, coordSource: 'real' };
   });
 
   /**
@@ -102,7 +102,8 @@ window.PINGTUNG_DATA = (() => {
         name: item.name,
         area: item.area || '屏東縣',
         lat: 22.6693,
-        lng: 120.4862
+        lng: 120.4862,
+        coordSource: 'interpolated'
       };
       return { id: newId, isAnchor: false };
     });

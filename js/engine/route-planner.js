@@ -25,7 +25,7 @@ window.RoutePlanner = (() => {
     { name: '新埤鄉', lat: 22.4694, lng: 120.5488, kw: ['新埤', '箕湖', '建功', '打鐵', '南豐'] },
     { name: '枋寮鄉', lat: 22.3652, lng: 120.5944, kw: ['枋寮', '水底寮', '新開', '大庄', '東海', '玉泉'] },
     { name: '新園鄉', lat: 22.5210, lng: 120.4590, kw: ['新園', '烏龍', '鹽埔漁港', '仙公廟', '五房', '興龍'] },
-    { name: '崁頂鄉', lat: 22.5142, lng: 120.5145, kw: ['崁頂', '南望安', '越溪', '港東', '北勢'] },
+    { name: '崁頂鄉', lat: 22.5142, lng: 120.5145, kw: ['崁頂', '南望安', '越溪', '港東', '崁頂北勢'] },
     { name: '林邊鄉', lat: 22.4337, lng: 120.5150, kw: ['林邊', '崎峰', '水利', '竹林'] },
     { name: '南州鄉', lat: 22.4902, lng: 120.5094, kw: ['南州', '溪北', '溪南', '七塊'] },
     { name: '佳冬鄉', lat: 22.4167, lng: 120.5522, kw: ['佳冬', '羌園', '昌隆', '豐隆', '石光', '燄溫'] },
@@ -178,10 +178,46 @@ window.RoutePlanner = (() => {
     return getNormCoordMap().get(norm) || null;
   }
 
-  // 同名異站嚴格守門：轉乘兩站距離上限（公尺）與單一樞紐關鍵詞
+  // 同名異站嚴格守門：轉乘兩站距離上限（公尺）、單一樞紐關鍵詞與語意區別括號
   const MAX_TRANSFER_METERS = 300;
   const WALK_NOTICE_MIN_METERS = 80;
   const UNIQUE_HUB_RE = /(轉運站|高鐵|火車站|車站$|科技大學|大學$|校區$|圓環$|海生館|博物館|屏東公園|勝利星村|大鵬灣|屏東總圖|基督教醫院|國仁醫院|榮民總醫院|屏東醫院)$/;
+  const SEMANTIC_DIFF_RE = /(前站|後站|一校門|二校門|三校門|側門|正門|南門|北門|東門|西門|南側|北側|東側|西側|國內|國際)/;
+
+  // 統一移除輔助括號（近...／往...／預約站）與空白，取得純站名與群組鍵值「行政區｜純站名」
+  function stripAuxSuffix(name) {
+    return String(name || '')
+      .replace(/（近[^）]*）|\(近[^)]*\)|（往[^）]*）|\(往[^)]*\)/g, '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/預約站/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  // 移除純服務註記（預約站），保留語意差異括號（如正門/側門、國內/國際）供同站判斷
+  function stripServiceNote(name) {
+    return String(name || '')
+      .replace(/[（(]\s*預約站\s*[）)]/g, '')
+      .replace(/預約站/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  function getStopGroupKey(township, rawName) {
+    const pure = stripAuxSuffix(rawName);
+    const tw = String(township || '屏東縣').trim() || '屏東縣';
+    return `${tw}|${pure}`;
+  }
+
+  function getCoordSource(sObj) {
+    if (!sObj) return 'missing';
+    if (sObj.coordSource === 'real') return 'real';
+    if (sObj.coordSource === 'interpolated') return 'interpolated';
+    if (isPlaceholderStop(sObj)) return 'missing';
+    const idStr = String(sObj.id || '');
+    if (/^R\d+(_IN)?_S\d+/.test(idStr)) return 'interpolated';
+    return 'real';
+  }
 
   // 單次建立之全縣路網索引快取（Prefix Sum 累積距離 ＋ 含座標/鄉鎮/聚落之反向索引 ＋ 查詢結果快取）
   let plannerIndexCache = null;
@@ -204,7 +240,7 @@ window.RoutePlanner = (() => {
     const routeDirs = [];
     const stopToRouteDirs = new Map(); // normName -> Array<stopNode>
 
-    // Step 1: 收集所有本身具真實（非占位）座標的站位紀錄，供「鄰站語境一致」與「單一樞紐」驗證繼承
+    // Step 1: 收集所有具真實（非內插、非占位）座標的站位紀錄，供「鄰站語境一致」與「單一樞紐」驗證繼承
     const verifiedByNorm = new Map(); // norm -> Array<{ lat, lon, township, neighbors: Set<string>, stopId }>
     routes.forEach((route) => {
       ['outbound', 'inbound'].forEach((dir) => {
@@ -216,7 +252,7 @@ window.RoutePlanner = (() => {
           const sid = stopList[i];
           const sObj = stops[sid];
           const norm = norms[i];
-          if (!norm || !sObj || isPlaceholderStop(sObj)) continue;
+          if (!norm || !sObj || getCoordSource(sObj) !== 'real') continue;
           const lat = Number(sObj.lat);
           const lon = Number(sObj.lng);
           if (!isValidLatLng(lat, lon)) continue;
@@ -254,12 +290,13 @@ window.RoutePlanner = (() => {
     const allNodesByNorm = new Map(); // norm -> Array<stopNode>
 
     const resolveVerifiedForNode = (sObj, norm, prevNorm, nextNorm) => {
-      // (A) 站位本身已有真實非占位座標
-      if (sObj && !isPlaceholderStop(sObj)) {
+      const rawSrc = getCoordSource(sObj);
+      // (A) 站位本身已有真實非內插、非占位座標
+      if (rawSrc === 'real') {
         const lat = Number(sObj.lat);
         const lon = Number(sObj.lng);
         if (isValidLatLng(lat, lon)) {
-          return { lat, lon, hasRealCoord: true, township: inferTownship(sObj) };
+          return { lat, lon, hasRealCoord: true, coordSource: 'real', township: inferTownship(sObj) };
         }
       }
       // (B) 同名且「相鄰站語境吻合」才繼承真實座標（防止 8216 和興誤繼承 8239 內埔和興）
@@ -278,16 +315,22 @@ window.RoutePlanner = (() => {
           }
         }
         if (best && bestScore >= 1) {
-          return { lat: best.lat, lon: best.lon, hasRealCoord: true, township: best.township };
+          return { lat: best.lat, lon: best.lon, hasRealCoord: true, coordSource: 'real', township: best.township };
         }
       }
       // (C) 全縣唯一主要樞紐（轉運站／車站／大學／圓環等）
       const hub = uniqueHubByNorm.get(norm);
       if (hub) {
-        return { lat: hub.lat, lon: hub.lon, hasRealCoord: true, township: hub.township };
+        return { lat: hub.lat, lon: hub.lon, hasRealCoord: true, coordSource: 'real', township: hub.township };
       }
-      // (D) 無可驗證真實座標：保留 hasRealCoord = false，絕不可在轉乘時盲配
-      return { lat: null, lon: null, hasRealCoord: false, township: inferTownship(sObj) };
+      // (D) 內插或缺少真實座標：保留 hasRealCoord = false，絕不可在轉乘時盲配
+      return {
+        lat: rawSrc === 'interpolated' ? Number(sObj.lat) : null,
+        lon: rawSrc === 'interpolated' ? Number(sObj.lng) : null,
+        hasRealCoord: false,
+        coordSource: rawSrc,
+        township: inferTownship(sObj)
+      };
     };
 
     const resolveDistCoord = (verified, norm) => {
@@ -353,6 +396,8 @@ window.RoutePlanner = (() => {
             lat: verified.lat,
             lon: verified.lon,
             hasRealCoord: verified.hasRealCoord,
+            coordSource: verified.coordSource,
+            hasSemanticDiff: SEMANTIC_DIFF_RE.test(stopName),
             township: verified.township,
             prevNorm,
             nextNorm,
@@ -434,10 +479,14 @@ window.RoutePlanner = (() => {
       });
     });
 
-    // Step 3: 同名站聚落化（Union-Find）：分辨「真實同站（<=300m）」與「同名異站（>300m 或鄰站無重疊且非單一樞紐）」
+    // Step 3: 同名站嚴格群組化
+    // 1) 同行政區＋同純站名＋皆為真實座標且直線距離 <= 300m -> 合併為同一節點
+    // 2) 真實座標且距離 > 300m -> 絕不合併
+    // 3) 跨行政區同名站 -> 絕不自動合併（真實距離 <= 300m 另標 borderWarning）
+    // 4) 內插/估算/缺漏座標 -> 保守維持待確認，轉乘端不盲配；搜尋選單同區同純站名（無語意差異括號）整合為 1 筆避免誤拆（如屏東中學）
     const multiLocationNames = new Set();
     const stopOptions = [];
-    const nodeClusterByStopId = new Map(); // stopId -> `${norm}#${clusterId}`
+    const nodeClusterByStopId = new Map(); // stopId -> `${norm}#${cid}`
 
     allNodesByNorm.forEach((nodes, norm) => {
       const n = nodes.length;
@@ -456,47 +505,50 @@ window.RoutePlanner = (() => {
         if (ra !== rb) parent[rb] = ra;
       };
 
-      // 先以座標 <= 300m 或相同相鄰站（且不違反座標距離）分群
-      const firstVerifiedIdx = nodes.findIndex((nd) => nd.hasRealCoord);
-      const isUniqueHub = uniqueHubByNorm.has(norm);
-      if (isUniqueHub && firstVerifiedIdx !== -1) {
-        for (let i = 0; i < n; i++) union(firstVerifiedIdx, i);
-      } else {
-        const nbOwner = new Map();
-        const verifiedIdxs = [];
-        for (let i = 0; i < n; i++) {
-          const nd = nodes[i];
-          if (nd.hasRealCoord) verifiedIdxs.push(i);
-          [nd.prevNorm, nd.nextNorm].forEach((nb) => {
-            if (!nb) return;
-            if (nbOwner.has(nb)) {
-              const other = nodes[nbOwner.get(nb)];
-              // 若兩者皆有座標且距離 > 300m，禁止只因鄰站同名就硬併
-              if (nd.hasRealCoord && other.hasRealCoord && haversine) {
-                if (haversine(nd.lat, nd.lon, other.lat, other.lon) <= MAX_TRANSFER_METERS) {
-                  union(nbOwner.get(nb), i);
-                }
-              } else if (!nd.hasRealCoord && !other.hasRealCoord) {
-                union(nbOwner.get(nb), i);
-              }
-            } else {
-              nbOwner.set(nb, i);
-            }
-          });
+      const canMergePair = (na, nb) => {
+        // 跨行政區同名站絕不自動合併
+        const twA = na.township || '屏東縣';
+        const twB = nb.township || '屏東縣';
+        if (twA !== twB) return false;
+        // 語意明顯不同（正門/側門、國內/國際、前站/後站等），先排除純服務註記（預約站）再比對；若仍不同則必須雙方皆為真實座標且 <= 300m
+        if ((na.hasSemanticDiff || nb.hasSemanticDiff) && stripServiceNote(na.stopName) !== stripServiceNote(nb.stopName)) {
+          if (!na.hasRealCoord || !nb.hasRealCoord || !haversine) return false;
+          return haversine(na.lat, na.lon, nb.lat, nb.lon) <= MAX_TRANSFER_METERS;
         }
-        // 已驗證座標之間，距離 <= 300m 直接合併
-        if (haversine && verifiedIdxs.length > 1) {
-          for (let a = 0; a < verifiedIdxs.length; a++) {
-            const ia = verifiedIdxs[a];
-            for (let b = a + 1; b < verifiedIdxs.length; b++) {
-              const ib = verifiedIdxs[b];
-              if (haversine(nodes[ia].lat, nodes[ia].lon, nodes[ib].lat, nodes[ib].lon) <= MAX_TRANSFER_METERS) {
-                union(ia, ib);
-              }
+        // 雙方皆有真實座標：嚴格檢查直線距離 <= 300m
+        if (na.hasRealCoord && nb.hasRealCoord) {
+          if (!haversine) return false;
+          return haversine(na.lat, na.lon, nb.lat, nb.lon) <= MAX_TRANSFER_METERS;
+        }
+        // 一方有真實座標一方沒有：保守不自動合併為同一轉乘節點
+        if (na.hasRealCoord !== nb.hasRealCoord) return false;
+        // 兩方皆缺真實座標（且同行政區、無語意衝突）：搜尋層統一為同一群組，但 transfer 端仍因 hasRealCoord=false 禁止盲配
+        return true;
+      };
+
+      // 先以「行政區｜純站名」分桶，避免跨區或跨群 O(N^2)
+      const byGroupKey = new Map();
+      for (let i = 0; i < n; i++) {
+        const gk = getStopGroupKey(nodes[i].township, nodes[i].stopName);
+        let bucket = byGroupKey.get(gk);
+        if (!bucket) {
+          bucket = [];
+          byGroupKey.set(gk, bucket);
+        }
+        bucket.push(i);
+      }
+
+      byGroupKey.forEach((idxs) => {
+        for (let a = 0; a < idxs.length; a++) {
+          for (let b = a + 1; b < idxs.length; b++) {
+            const ia = idxs[a];
+            const ib = idxs[b];
+            if (canMergePair(nodes[ia], nodes[ib])) {
+              union(ia, ib);
             }
           }
         }
-      }
+      });
 
       const rootToCluster = new Map();
       let clusterSeq = 0;
@@ -507,15 +559,24 @@ window.RoutePlanner = (() => {
         if (cid === undefined) {
           cid = clusterSeq++;
           rootToCluster.set(r, cid);
-          clusterMeta.push({ cid, rep: nodes[i], sampleNb: nodes[i].nextNorm || nodes[i].prevNorm || '' });
+          clusterMeta.push({
+            cid,
+            rep: nodes[i],
+            rawNames: new Set([nodes[i].stopName]),
+            routeIds: new Set([nodes[i].routeId]),
+            hasPendingCoord: !nodes[i].hasRealCoord
+          });
         } else {
-          // 優先以有真實座標／原生非 IDX_ 站位作為代表站
-          const curRep = clusterMeta[cid].rep;
+          const cm = clusterMeta[cid];
+          cm.rawNames.add(nodes[i].stopName);
+          cm.routeIds.add(nodes[i].routeId);
+          if (!nodes[i].hasRealCoord) cm.hasPendingCoord = true;
+          const curRep = cm.rep;
           const cand = nodes[i];
           const curIsIdx = String(curRep.stopId).startsWith('IDX_');
           const candIsIdx = String(cand.stopId).startsWith('IDX_');
           if ((!curRep.hasRealCoord && cand.hasRealCoord) || (curIsIdx && !candIsIdx)) {
-            clusterMeta[cid].rep = cand;
+            cm.rep = cand;
           }
         }
         nodes[i].clusterId = cid;
@@ -524,22 +585,35 @@ window.RoutePlanner = (() => {
 
       if (clusterSeq > 1) multiLocationNames.add(norm);
 
+      const twCounts = new Map();
+      clusterMeta.forEach((cm) => {
+        const area = cm.rep.township || '屏東縣';
+        twCounts.set(area, (twCounts.get(area) || 0) + 1);
+      });
+
       clusterMeta.forEach((cm) => {
         const rep = cm.rep;
         const area = rep.township || '屏東縣';
-        const suffix = clusterSeq > 1 && cm.sampleNb ? `（近${cm.sampleNb}）` : '';
-        const label = `[${area}] ${rep.stopName}${suffix}`;
+        const hasDiffSemantic =
+          clusterSeq > 1 &&
+          (twCounts.get(area) || 0) > 1 &&
+          cm.rep.hasSemanticDiff;
+        const label = hasDiffSemantic ? `[${area}] ${rep.stopName}` : `[${area}] ${stripAuxSuffix(rep.stopName) || rep.stopName}`;
         stopOptions.push({
           id: rep.stopId,
           clusterKey: `${norm}#${cm.cid}`,
-          name: rep.stopName,
+          groupKey: getStopGroupKey(area, rep.stopName),
+          name: stripAuxSuffix(rep.stopName) || rep.stopName,
+          rawName: rep.stopName,
           normName: norm,
           area,
           lat: rep.lat,
           lon: rep.lon,
           hasRealCoord: rep.hasRealCoord,
+          coordStatus: rep.hasRealCoord ? 'real' : rep.coordSource,
+          routeCount: cm.routeIds.size,
           label,
-          searchKey: `${rep.stopName} ${area} ${cm.sampleNb}`.toLowerCase()
+          searchKey: `${Array.from(cm.rawNames).join(' ')} ${area}`.toLowerCase()
         });
       });
     });
@@ -982,6 +1056,8 @@ window.RoutePlanner = (() => {
     invalidateTripCache,
     getStopOptions,
     isMultiLocationStop,
+    getStopGroupKey,
+    stripAuxSuffix,
     calculateFare,
     calculateSegmentDistance,
     estimateRideMinutes,

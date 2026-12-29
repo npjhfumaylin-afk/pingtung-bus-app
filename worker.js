@@ -1106,13 +1106,15 @@ export default {
       }
     }
 
-    // 3e. 附近站牌查詢 GET /api/tdx/nearby?lat=...&lng=...&radius=800（45 秒快取；TDX 429/失敗回傳 fallback 讓前端用 routes-index.json 補齊）
+    // 3e. 附近站牌查詢 GET /api/tdx/nearby?lat=...&lng=...（相容 lon）&radius=800（45 秒快取）
     if (url.pathname === '/api/tdx/nearby' && request.method === 'GET') {
-      const lat = Number(url.searchParams.get('lat'));
-      const lng = Number(url.searchParams.get('lng'));
+      const latRaw = url.searchParams.get('lat');
+      const lngRaw = url.searchParams.get('lng') ?? url.searchParams.get('lon');
+      const lat = latRaw !== null && latRaw.trim() !== '' ? Number(latRaw) : NaN;
+      const lng = lngRaw !== null && lngRaw.trim() !== '' ? Number(lngRaw) : NaN;
       const radius = Math.min(2000, Math.max(200, Math.round(Number(url.searchParams.get('radius')) || 800)));
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-        return jsonResponse({ ok: false, error: '缺少有效 lat / lng 參數', stations: [] }, 400);
+        return jsonResponse({ ok: false, error: '缺少有效 lat / lng（或 lon）參數', stations: [] }, 400);
       }
 
       const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)},${radius}`;
@@ -1231,6 +1233,26 @@ export default {
         } catch (err) {
           errors.push(err.message);
         }
+      }
+
+      if (stations.length === 0 && errors.length > 0) {
+        const joinedErr = errors.join(' | ');
+        const isAuthError = /unauthorized_client|Invalid client credentials|Token 驗證失敗|HTTP 401/i.test(joinedErr);
+        return jsonResponse(
+          {
+            ok: false,
+            source: 'tdx-error',
+            configured: hasEnvKeys,
+            radius,
+            stations: [],
+            error: isAuthError ? 'TDX 金鑰驗證失敗，請檢查 Cloudflare Secrets 設定' : joinedErr,
+            errors,
+            fetchedAt: formatTaipeiTime(),
+            cached: false
+          },
+          isAuthError ? 401 : 502,
+          { 'Cache-Control': 'no-store' }
+        );
       }
 
       if (stations.length === 0) {

@@ -16,7 +16,7 @@ window.RoutePlanner = (() => {
     { name: '萬丹鄉', lat: 22.5892, lng: 120.4910, kw: ['萬丹', '社皮', '興化', '新庄', '香社', '廣安', '萬惠', '竹林'] },
     { name: '長治鄉', lat: 22.6778, lng: 120.5269, kw: ['長治', '繁華', '德協', '香揚', '崙上', '潭頭', '進興'] },
     { name: '麟洛鄉', lat: 22.6512, lng: 120.5270, kw: ['麟洛', '麟趾', '運動公園', '成功路'] },
-    { name: '九如鄉', lat: 22.7318, lng: 120.4903, kw: ['九如', '東寧', '後庄', '玉泉', '耆老', '三塊'] },
+    { name: '九如鄉', lat: 22.7318, lng: 120.4903, kw: ['九如', '後庄', '耆老', '三塊'] },
     { name: '里港鄉', lat: 22.7793, lng: 120.4945, kw: ['里港', '土庫', '過江', '三廍', '載興', '中和'] },
     { name: '鹽埔鄉', lat: 22.7544, lng: 120.5712, kw: ['鹽埔', '新圍', '大仁', '彭厝', '仕絨', '振興', '高朗'] },
     { name: '高樹鄉', lat: 22.8266, lng: 120.6001, kw: ['高樹', '大津', '泰山', '新豐', '廣福', '建興', '菜寮'] },
@@ -53,11 +53,34 @@ window.RoutePlanner = (() => {
     if (rawArea && rawArea !== '屏東縣') return rawArea;
 
     const name = String(stop.name || '');
-    // 注意：「東寧市場」在內埔，「東寧村」在九如／內埔；先比對較明確的關鍵字
+    // 1) 明確標註行政區括號或「XX鄉／XX鎮／屏東市」之站名優先判定（如 (恆) → 恆春鎮、屏東縣佳冬鄉公所 → 佳冬鄉）
+    if (/[（(]恆[）)]/.test(name)) return '恆春鎮';
+    for (const tw of PT_TOWNSHIPS) {
+      if (tw.name === '屏東市') {
+        if (name.includes('屏東市')) return '屏東市';
+        continue;
+      }
+      if (name.includes(tw.name)) return tw.name;
+    }
+
+    // 注意：「東寧市場」在內埔，「九如東寧社區」已由上方「九如」命中
     if (name.includes('東寧市場')) return '內埔鄉';
+
+    // 2) 非上述特例、且名稱不含他鄉鎮關鍵字之「龍泉國小(恆)/水泉國小龍泉分校」勿誤歸內埔
+    if (name.includes('水泉國小') || name.includes('龍泉分校')) return '恆春鎮';
 
     for (const tw of PT_TOWNSHIPS) {
       if (tw.kw.some((k) => name.includes(k))) return tw.name;
+    }
+
+    // 3) 明確以「屏東」開頭之市區機關學校醫院（排除位於內埔/萬巒之屏科大/可可園區/榮家）
+    if (
+      name.startsWith('屏東') &&
+      !name.startsWith('屏東科技大學') &&
+      !name.startsWith('屏東可可園區') &&
+      !name.startsWith('屏東榮民之家')
+    ) {
+      return '屏東市';
     }
 
     const lat = Number(stop.lat);
@@ -415,17 +438,24 @@ window.RoutePlanner = (() => {
           }
         }
 
-        // 第二趟微調：若某無座標站位本身是「屏東縣」，嘗試從同路線鄰近已確認鄉鎮的站推斷（如 8216 和興鄰近下崇蘭/果菜市場）
+        // 第二趟微調：僅讀取原始已確認鄉鎮快照 origTownships（禁止邊改邊讀造成如 1839 九如衛生所骨牌污染監理站／屏東中學／縣政府）
+        const origTownships = stopNodes.map((nd) => nd.township);
         for (let i = 0; i < len; i++) {
-          if (stopNodes[i].township && stopNodes[i].township !== '屏東縣') continue;
+          if (origTownships[i] && origTownships[i] !== '屏東縣') continue;
           for (let step = 1; step <= 4; step++) {
-            const left = i - step >= 0 ? stopNodes[i - step].township : '';
-            if (left && left !== '屏東縣') {
+            const left = i - step >= 0 ? origTownships[i - step] : '';
+            const right = i + step < len ? origTownships[i + step] : '';
+            const hasL = Boolean(left && left !== '屏東縣');
+            const hasR = Boolean(right && right !== '屏東縣');
+            if (hasL && hasR) {
+              stopNodes[i].township = right; // 左右等距時優先依行進方向或右側，避免回頭污染
+              break;
+            }
+            if (hasL) {
               stopNodes[i].township = left;
               break;
             }
-            const right = i + step < len ? stopNodes[i + step].township : '';
-            if (right && right !== '屏東縣') {
+            if (hasR) {
               stopNodes[i].township = right;
               break;
             }

@@ -9,11 +9,36 @@ window.PlannerView = (() => {
   const RECENT_TRIPS_KEY = 'ptbus_recent_trips_v1';
   const MAX_RECENT_TRIPS = 5;
 
+  function getTripDedupeKey(fromId, toId, fallbackLabel = '') {
+    const norm = window.RoutePlanner?.normalizeStopName || ((s) => String(s || '').trim());
+    const fStop = stops[fromId];
+    const tStop = stops[toId];
+    if (fStop && tStop) {
+      return `${norm(fStop.name)}->${norm(tStop.name)}`;
+    }
+    const parts = String(fallbackLabel || '').split('→').map((p) => norm(p));
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return `${parts[0]}->${parts[1]}`;
+    }
+    return `${fromId}->${toId}`;
+  }
+
   function loadRecentTrips() {
     try {
       const raw = localStorage.getItem(RECENT_TRIPS_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_TRIPS) : [];
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      const deduped = [];
+      for (const item of parsed) {
+        if (!item || !item.from || !item.to) continue;
+        const key = getTripDedupeKey(item.from, item.to, item.label);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(item);
+        if (deduped.length >= MAX_RECENT_TRIPS) break;
+      }
+      return deduped;
     } catch {
       return [];
     }
@@ -24,12 +49,15 @@ window.PlannerView = (() => {
     const fStop = stops[fromId];
     const tStop = stops[toId];
     if (!fStop || !tStop) return;
-    const key = `${fromId}->${toId}`;
-    const list = loadRecentTrips().filter((x) => `${x.from}->${x.to}` !== key);
+    const norm = window.RoutePlanner?.stripAuxSuffix || ((s) => String(s || '').trim());
+    const fName = norm(fStop.name) || fStop.name;
+    const tName = norm(tStop.name) || tStop.name;
+    const key = getTripDedupeKey(fromId, toId, `${fName} → ${tName}`);
+    const list = loadRecentTrips().filter((x) => getTripDedupeKey(x.from, x.to, x.label) !== key);
     list.unshift({
       from: fromId,
       to: toId,
-      label: `${fStop.name} → ${tStop.name}`
+      label: `${fName} → ${tName}`
     });
     try {
       localStorage.setItem(RECENT_TRIPS_KEY, JSON.stringify(list.slice(0, MAX_RECENT_TRIPS)));

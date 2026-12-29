@@ -27,8 +27,14 @@ const EBUS_HEADERS = {
   Referer: 'https://ebus.pthg.gov.tw/driving-map',
   Accept: 'application/json'
 };
-const EBUS_LIVE_CACHE_TTL_MS = 18_000;
+const EBUS_LIVE_CACHE_TTL_MS = 45_000;
 const EBUS_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SINGLE_ROUTE_LIVE_TTL_SEC = 45;
+const SINGLE_ROUTE_LIVE_TTL_MS = SINGLE_ROUTE_LIVE_TTL_SEC * 1000;
+const STATIONS_KV_KEY = 'cache:pt-stations:v1';
+const STATIONS_KV_TTL_SEC = 7 * 24 * 60 * 60; // 7 天
+const STATIONS_KV_TTL_MS = STATIONS_KV_TTL_SEC * 1000;
+const STATIONS_MEM_TTL_MS = 6 * 60 * 60 * 1000; // 記憶體層 6 小時
 const NEARBY_CACHE_TTL_MS = 45_000;
 
 let cachedToken = null;
@@ -41,6 +47,8 @@ let cachedRoutes = null;
 let cachedRoutesExpMs = 0;
 let cachedEbusRouteMap = null;
 let cachedEbusRouteMapExpMs = 0;
+let cachedCountyStations = null;
+let cachedCountyStationsExpMs = 0;
 const cachedEbusStops = new Map();
 const cachedEbusLive = new Map();
 const cachedRouteStops = new Map();
@@ -522,8 +530,114 @@ async function listAllCrowdKeys(kv) {
   return keys;
 }
 
+function isValidPingtungCoord(la, ln) {
+  return (
+    Number.isFinite(la) &&
+    Number.isFinite(ln) &&
+    !(la === 0 && ln === 0) &&
+    la >= 21.8 &&
+    la <= 23.0 &&
+    ln >= 120.3 &&
+    ln <= 121.0
+  );
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function buildCompactStationList(cityRaw, interRaw) {
+  const byStationId = new Map();
+  const byNameBuckets = new Map();
+  const groups = [];
+
+  const ingest = (list, tdxType) => {
+    toArray(list).forEach((st) => {
+      const name = String(st?.StationName?.Zh_tw || '').trim();
+      const stationId = String(st?.StationID || st?.StationUID || '').trim();
+      const sLat = Number(st?.StationPosition?.PositionLat);
+      const sLng = Number(st?.StationPosition?.PositionLon);
+      if (!name || !isValidPingtungCoord(sLat, sLng)) return;
+
+      let rec = stationId ? byStationId.get(stationId) : null;
+      if (!rec) {
+        const nb = byNameBuckets.get(name) || [];
+        for (let i = 0; i < nb.length; i++) {
+          const cand = nb[i];
+          if (haversineMeters(sLat, sLng, cand.a, cand.o) <= 150) {
+            rec = cand;
+            break;
+          }
+        }
+      }
+      if (!rec) {
+        rec = { i: stationId, n: name, a: Number(sLat.toFixed(6)), o: Number(sLng.toFixed(6)), r: new Set() };
+        groups.push(rec);
+        if (stationId) byStationId.set(stationId, rec);
+        const nb = byNameBuckets.get(name) || [];
+        nb.push(rec);
+        byNameBuckets.set(name, nb);
+      } else if (!rec.i && stationId) {
+        rec.i = stationId;
+        byStationId.set(stationId, rec);
+      }
+
+      toArray(st?.Stops).forEach((sp) => {
+        const rn = String(sp?.RouteName?.Zh_tw || '').trim();
+        if (rn) rec.r.add(`${tdxType}:${rn}`);
+      });
+    });
+  };
+
+  ingest(cityRaw, 'City');
+  ingest(interRaw, 'InterCity');
+
+  return groups.map((g) => ({
+    i: g.i || '',
+    n: g.n,
+    a: g.a,
+    o: g.o,
+    r: Array.from(g.r)
+  }));
+}
+
+async function getEdgeCachedJson(cacheKeyUrl) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return null;
+    const req = new Request(cacheKeyUrl, { method: 'GET' });
+    const res = await caches.default.match(req);
+    if (!res || !res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function putEdgeCachedJson(cacheKeyUrl, payload, ttlSec, ctx) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return;
+    const req = new Request(cacheKeyUrl, { method: 'GET' });
+    const res = jsonResponse(payload, 200, {
+      'Cache-Control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}`
+    });
+    const task = caches.default.put(req, res).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(task);
+    }
+  } catch {
+    // ignore edge cache errors
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
@@ -1046,7 +1160,7 @@ export default {
       );
     }
 
-    // 3d. 屏東縣官方動態網 ebus.pthg.gov.tw 即時代理（含 18 秒快取；失敗時自動 fallback 回 TDX）
+    // 3d. 屏東縣官方動態網 ebus.pthg.gov.tw 即時代理（45 秒共用快取：記憶體 + Edge Cache API；失敗時 fallback 回 TDX）
     if (url.pathname === '/api/ebus/live' && request.method === 'GET') {
       const routeName = String(url.searchParams.get('route') || '').trim();
       const typeParam = url.searchParams.get('type') === 'InterCity' ? 'InterCity' : 'City';
@@ -1054,29 +1168,60 @@ export default {
         return jsonResponse({ ok: false, error: '缺少 route 參數' }, 400);
       }
 
-      const cacheKey = routeName;
+      const cacheKey = `${typeParam}:${routeName}`;
+      const edgeCacheUrl = `${url.origin}/api/__cache/ebus-live/${encodeURIComponent(typeParam)}/${encodeURIComponent(routeName)}`;
       const now = Date.now();
       const hit = cachedEbusLive.get(cacheKey);
       if (hit && now < hit.expMs) {
         return jsonResponse(
           { ...hit.payload, cached: true },
           200,
-          { 'Cache-Control': 'public, max-age=15, s-maxage=18' }
+          { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+        );
+      }
+
+      const edgeHit = await getEdgeCachedJson(edgeCacheUrl);
+      if (edgeHit && edgeHit.ok) {
+        cachedEbusLive.set(cacheKey, { payload: edgeHit, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
+        return jsonResponse(
+          { ...edgeHit, cached: true, cacheLayer: 'edge' },
+          200,
+          { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
         );
       }
 
       try {
         const payload = await fetchEbusLiveNormalized(routeName, typeParam);
         cachedEbusLive.set(cacheKey, { payload, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
+        putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
         return jsonResponse(
           { ...payload, cached: false },
           200,
-          { 'Cache-Control': 'public, max-age=15, s-maxage=18' }
+          { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
         );
       } catch (ebusErr) {
-        // ebus 連線失敗或無此路線（例如 8239），自動 fallback 回原本 TDX
+        // ebus 連線失敗或無此路線（例如 8239），自動 fallback 回原本 TDX（共用同一份 45 秒單線快取）
         if (!hasEnvKeys) {
           return jsonResponse({ ok: false, configured: false, error: ebusErr.message }, 502);
+        }
+        const tdxRouteCacheKey = `${typeParam}:${routeName}`;
+        const tdxEdgeUrl = `${url.origin}/api/__cache/tdx-live/${encodeURIComponent(typeParam)}/${encodeURIComponent(routeName)}`;
+        const tdxMemHit = cachedRouteLive.get(tdxRouteCacheKey);
+        if (tdxMemHit && now < tdxMemHit.expMs) {
+          return jsonResponse(
+            { ...tdxMemHit.payload, cached: true, cacheLayer: 'mem' },
+            200,
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+          );
+        }
+        const tdxEdgeHit = await getEdgeCachedJson(tdxEdgeUrl);
+        if (tdxEdgeHit && tdxEdgeHit.ok) {
+          cachedRouteLive.set(tdxRouteCacheKey, { payload: tdxEdgeHit, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+          return jsonResponse(
+            { ...tdxEdgeHit, cached: true, cacheLayer: 'edge' },
+            200,
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+          );
         }
         try {
           const { data, errors } = await fetchEndpoints(
@@ -1095,10 +1240,14 @@ export default {
             errors,
             fetchedAt: formatTaipeiTime()
           };
+          cachedEbusLive.set(cacheKey, { payload, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
+          cachedRouteLive.set(tdxRouteCacheKey, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+          putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          putEdgeCachedJson(tdxEdgeUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
           return jsonResponse(
             { ...payload, cached: false },
             200,
-            { 'Cache-Control': 'public, max-age=15, s-maxage=20' }
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
           );
         } catch (tdxErr) {
           return jsonResponse({ ok: false, configured: true, error: `${ebusErr.message} / fallback: ${tdxErr.message}` }, 502);
@@ -1106,7 +1255,8 @@ export default {
       }
     }
 
-    // 3e. 附近站牌查詢 GET /api/tdx/nearby?lat=...&lng=...（相容 lon）&radius=800（45 秒快取）
+    // 3e. 附近站牌查詢 GET /api/tdx/nearby?lat=...&lng=...（相容 lon）&radius=800
+    // 兩層快取：記憶體（6 小時）→ CROWD_KV 全縣站位清單（7 天），之後直接本機計算距離不再打 TDX
     if (url.pathname === '/api/tdx/nearby' && request.method === 'GET') {
       const latRaw = url.searchParams.get('lat');
       const lngRaw = url.searchParams.get('lng') ?? url.searchParams.get('lon');
@@ -1117,125 +1267,78 @@ export default {
         return jsonResponse({ ok: false, error: '缺少有效 lat / lng（或 lon）參數', stations: [] }, 400);
       }
 
-      const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)},${radius}`;
       const now = Date.now();
-      const hit = cachedNearby.get(cacheKey);
-      if (hit && now < hit.expMs) {
-        return jsonResponse({ ...hit.payload, cached: true }, 200, { 'Cache-Control': 'public, max-age=30, s-maxage=45' });
+      const kv = env.CROWD_KV;
+      let stationPool = null;
+      let poolSource = 'tdx';
+      let errors = [];
+
+      // 第一層：記憶體快取（6 小時）
+      if (Array.isArray(cachedCountyStations) && cachedCountyStations.length > 0 && now < cachedCountyStationsExpMs) {
+        stationPool = cachedCountyStations;
+        poolSource = 'mem-cache';
       }
 
-      const haversineM = (lat1, lng1, lat2, lng2) => {
-        const R = 6371000;
-        const toRad = (d) => (d * Math.PI) / 180;
-        const dLat = toRad(lat2 - lat1);
-        const dLng = toRad(lng2 - lng1);
-        const a =
-          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-          Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-      };
-
-      let stations = [];
-      let errors = [];
-      let source = 'tdx';
-
-      if (hasEnvKeys) {
+      // 第二層：CROWD_KV 共用快取（7 天）
+      if (!stationPool && kv && typeof kv.get === 'function') {
         try {
-          const spatial = encodeURIComponent(`nearby(StationPosition, ${lat}, ${lng}, ${radius})`);
+          const kvData = await kv.get(STATIONS_KV_KEY, 'json');
+          if (kvData && Array.isArray(kvData.stations) && kvData.stations.length > 0 && now < Number(kvData.expMs || 0)) {
+            stationPool = kvData.stations;
+            cachedCountyStations = stationPool;
+            cachedCountyStationsExpMs = Math.min(now + STATIONS_MEM_TTL_MS, Number(kvData.expMs));
+            poolSource = 'kv-cache';
+          }
+        } catch {
+          // ignore KV read failure and fall through to TDX
+        }
+      }
+
+      // 兩層皆未命中才打一次 TDX 全縣站位清單（最多每 7 天 1 次）
+      if (!stationPool && hasEnvKeys) {
+        try {
+          const interFilter = encodeURIComponent(
+            'StationPosition/PositionLat ge 21.8 and StationPosition/PositionLat le 23.0 and StationPosition/PositionLon ge 120.3 and StationPosition/PositionLon le 121.0'
+          );
           const { data, errors: epErrs } = await fetchEndpoints(envClientId, envClientSecret, [
             {
               key: 'cityStations',
-              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/City/PingtungCounty?$spatialFilter=${spatial}&$format=JSON`
+              url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Station/City/PingtungCounty?$format=JSON'
             },
             {
               key: 'interStations',
-              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/InterCity?$spatialFilter=${spatial}&$format=JSON`
+              url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Station/InterCity?$filter=${interFilter}&$format=JSON`
             }
           ]);
           errors = epErrs || [];
-
-          const isValidPingtungCoord = (la, ln) =>
-            Number.isFinite(la) &&
-            Number.isFinite(ln) &&
-            !(la === 0 && ln === 0) &&
-            la >= 21.8 &&
-            la <= 23.0 &&
-            ln >= 120.3 &&
-            ln <= 121.0;
-
-          const byStationId = new Map();
-          const byNameBuckets = new Map(); // fallback: 同名且距離 <= 150m 才合併
-          const groups = [];
-
-          const ingest = (list, tdxType) => {
-            toArray(list).forEach((st) => {
-              const name = String(st?.StationName?.Zh_tw || '').trim();
-              const stationId = String(st?.StationID || st?.StationUID || '').trim();
-              const sLat = Number(st?.StationPosition?.PositionLat);
-              const sLng = Number(st?.StationPosition?.PositionLon);
-              if (!name || !isValidPingtungCoord(sLat, sLng)) return;
-              const dist = haversineM(lat, lng, sLat, sLng);
-              if (dist > radius + 50) return;
-
-              let rec = stationId ? byStationId.get(stationId) : null;
-              if (!rec) {
-                const nameBucket = byNameBuckets.get(name) || [];
-                for (let i = 0; i < nameBucket.length; i++) {
-                  const cand = nameBucket[i];
-                  if (haversineM(sLat, sLng, cand.lat, cand.lng) <= 150) {
-                    rec = cand;
-                    break;
-                  }
-                }
-              }
-              if (!rec) {
-                rec = { stationId, name, lat: sLat, lng: sLng, distance: dist, routes: new Set() };
-                groups.push(rec);
-                if (stationId) byStationId.set(stationId, rec);
-                const nb = byNameBuckets.get(name) || [];
-                nb.push(rec);
-                byNameBuckets.set(name, nb);
+          const built = buildCompactStationList(data.cityStations, data.interStations);
+          if (built.length > 0) {
+            stationPool = built;
+            const expMs = now + STATIONS_KV_TTL_MS;
+            cachedCountyStations = built;
+            cachedCountyStationsExpMs = now + STATIONS_MEM_TTL_MS;
+            if (kv && typeof kv.put === 'function') {
+              const saveTask = kv
+                .put(
+                  STATIONS_KV_KEY,
+                  JSON.stringify({ updatedAt: now, expMs, count: built.length, stations: built }),
+                  { expirationTtl: STATIONS_KV_TTL_SEC }
+                )
+                .catch(() => {});
+              if (ctx && typeof ctx.waitUntil === 'function') {
+                ctx.waitUntil(saveTask);
               } else {
-                if (!rec.stationId && stationId) {
-                  rec.stationId = stationId;
-                  byStationId.set(stationId, rec);
-                }
-                if (dist < rec.distance) {
-                  rec.distance = dist;
-                  rec.lat = sLat;
-                  rec.lng = sLng;
-                }
+                await saveTask;
               }
-
-              toArray(st?.Stops).forEach((sp) => {
-                const rn = String(sp?.RouteName?.Zh_tw || '').trim();
-                if (rn) rec.routes.add(`${tdxType}:${rn}`);
-              });
-            });
-          };
-
-          ingest(data.cityStations, 'City');
-          ingest(data.interStations, 'InterCity');
-
-          stations = groups
-            .map((r) => ({
-              stationId: r.stationId || '',
-              name: r.name,
-              lat: r.lat,
-              lng: r.lng,
-              distance: r.distance,
-              routes: Array.from(r.routes).map((token) => {
-                const [tdxType, number] = token.split(':');
-                return { tdxType, number };
-              })
-            }))
-            .sort((a, b) => a.distance - b.distance);
+            }
+            poolSource = 'tdx';
+          }
         } catch (err) {
           errors.push(err.message);
         }
       }
 
-      if (stations.length === 0 && errors.length > 0) {
+      if (!stationPool && errors.length > 0) {
         const joinedErr = errors.join(' | ');
         const isAuthError = /unauthorized_client|Invalid client credentials|Token 驗證失敗|HTTP 401/i.test(joinedErr);
         return jsonResponse(
@@ -1255,26 +1358,59 @@ export default {
         );
       }
 
-      if (stations.length === 0) {
-        source = 'local-fallback';
+      if (!stationPool || stationPool.length === 0) {
+        return jsonResponse(
+          {
+            ok: false,
+            source: 'tdx-unavailable',
+            configured: hasEnvKeys,
+            radius,
+            stations: [],
+            error: hasEnvKeys ? '目前無法取得全縣站位座標清單' : '雲端後端尚未設定 TDX 金鑰且無 KV 站位快取',
+            errors,
+            fetchedAt: formatTaipeiTime(),
+            cached: false
+          },
+          503,
+          { 'Cache-Control': 'no-store' }
+        );
       }
 
-      const payload = {
-        ok: true,
-        source,
-        configured: hasEnvKeys,
-        radius,
-        stations,
-        errors,
-        fetchedAt: formatTaipeiTime()
-      };
-      if (stations.length > 0) {
-        cachedNearby.set(cacheKey, { payload, expMs: now + NEARBY_CACHE_TTL_MS });
+      const maxDist = radius + 50;
+      const stations = [];
+      for (let i = 0; i < stationPool.length; i++) {
+        const st = stationPool[i];
+        if (!st || !isValidPingtungCoord(Number(st.a), Number(st.o))) continue;
+        const dist = haversineMeters(lat, lng, Number(st.a), Number(st.o));
+        if (dist > maxDist) continue;
+        stations.push({
+          stationId: st.i || '',
+          name: st.n,
+          lat: Number(st.a),
+          lng: Number(st.o),
+          distance: dist,
+          routes: toArray(st.r).map((token) => {
+            const [tdxType, number] = String(token).split(':');
+            return { tdxType, number };
+          })
+        });
       }
+      stations.sort((a, b) => a.distance - b.distance);
+
       return jsonResponse(
-        { ...payload, cached: false },
+        {
+          ok: true,
+          source: poolSource,
+          configured: hasEnvKeys,
+          radius,
+          totalIndexedStations: stationPool.length,
+          stations,
+          errors,
+          fetchedAt: formatTaipeiTime(),
+          cached: poolSource !== 'tdx'
+        },
         200,
-        { 'Cache-Control': stations.length > 0 ? 'public, max-age=30, s-maxage=45' : 'no-store' }
+        { 'Cache-Control': 'public, max-age=45, s-maxage=45' }
       );
     }
 
@@ -1298,9 +1434,23 @@ export default {
 
       if (routeParam) {
         const key = `${typeParam}:${routeParam}`;
+        const edgeCacheUrl = `${url.origin}/api/__cache/tdx-live/${encodeURIComponent(typeParam)}/${encodeURIComponent(routeParam)}`;
         const hit = cachedRouteLive.get(key);
         if (hit && now < hit.expMs) {
-          return jsonResponse({ ...hit.payload, cached: true }, 200, { 'Cache-Control': 'public, max-age=15, s-maxage=20' });
+          return jsonResponse(
+            { ...hit.payload, cached: true, cacheLayer: 'mem' },
+            200,
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+          );
+        }
+        const edgeHit = await getEdgeCachedJson(edgeCacheUrl);
+        if (edgeHit && edgeHit.ok) {
+          cachedRouteLive.set(key, { payload: edgeHit, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+          return jsonResponse(
+            { ...edgeHit, cached: true, cacheLayer: 'edge' },
+            200,
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+          );
         }
         try {
           const { data, errors } = await fetchEndpoints(
@@ -1318,8 +1468,13 @@ export default {
             errors,
             fetchedAt: formatTaipeiTime()
           };
-          cachedRouteLive.set(key, { payload, expMs: now + LIVE_CACHE_TTL_MS });
-          return jsonResponse({ ...payload, cached: false }, 200, { 'Cache-Control': 'public, max-age=15, s-maxage=20' });
+          cachedRouteLive.set(key, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+          putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          return jsonResponse(
+            { ...payload, cached: false },
+            200,
+            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+          );
         } catch (err) {
           return jsonResponse({ ok: false, configured: true, error: err.message }, 502, { 'Cache-Control': 'no-store' });
         }

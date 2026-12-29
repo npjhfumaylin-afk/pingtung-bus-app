@@ -236,6 +236,40 @@ async function getAccessToken(clientId, clientSecret) {
   return cachedToken;
 }
 
+function classifyTdxError(errorsOrMsg) {
+  const joined = Array.isArray(errorsOrMsg) ? errorsOrMsg.join(' | ') : String(errorsOrMsg || '');
+  if (/unauthorized_client|Invalid client credentials|Token 驗證失敗|HTTP 401/i.test(joined)) {
+    return {
+      status: 401,
+      code: 'auth_failed',
+      message: 'TDX 金鑰驗證失敗，請檢查 Cloudflare Secrets 設定',
+      detail: joined
+    };
+  }
+  if (/HTTP 429|rate.?limit|quota|too many requests|超量|超過/i.test(joined)) {
+    return {
+      status: 429,
+      code: 'rate_limited',
+      message: 'TDX API 額度已滿或請求過於頻繁（HTTP 429）',
+      detail: joined
+    };
+  }
+  if (/HTTP 403|forbidden|suspend|停權/i.test(joined)) {
+    return {
+      status: 403,
+      code: 'forbidden',
+      message: 'TDX API 存取被拒或金鑰已停權（HTTP 403）',
+      detail: joined
+    };
+  }
+  return {
+    status: 502,
+    code: 'upstream_error',
+    message: joined || 'TDX 上游服務暫時無法連線',
+    detail: joined
+  };
+}
+
 async function fetchEndpoints(clientId, clientSecret, endpoints) {
   const token = await getAccessToken(clientId, clientSecret);
   const data = {};
@@ -253,7 +287,8 @@ async function fetchEndpoints(clientId, clientSecret, endpoints) {
           headers: { Authorization: `Bearer ${token}` }
         });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+          const bodyPreview = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status}${bodyPreview ? ': ' + bodyPreview.slice(0, 80) : ''}`);
         }
         const json = await res.json();
         data[key] = toArray(json);
@@ -675,7 +710,7 @@ export default {
         const interCond = encodeURIComponent(
           "startswith(RouteName/Zh_tw,'82') or RouteName/Zh_tw eq '1773' or RouteName/Zh_tw eq '1780' or RouteName/Zh_tw eq '9117' or RouteName/Zh_tw eq '9127' or RouteName/Zh_tw eq '9188' or RouteName/Zh_tw eq '9189'"
         );
-        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, [
+        const routeEndpoints = [
           {
             key: 'cityRoutes',
             url: 'https://tdx.transportdata.tw/api/basic/v2/Bus/Route/City/PingtungCounty?$select=RouteUID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON'
@@ -684,7 +719,16 @@ export default {
             key: 'interRoutes',
             url: `https://tdx.transportdata.tw/api/basic/v2/Bus/Route/InterCity?$filter=${interCond}&$select=RouteUID,RouteName,SubRoutes,DepartureStopNameZh,DestinationStopNameZh,Operators&$format=JSON`
           }
-        ]);
+        ];
+        const { data, errors } = await fetchEndpoints(envClientId, envClientSecret, routeEndpoints);
+        if (errors.length >= routeEndpoints.length) {
+          const info = classifyTdxError(errors);
+          return jsonResponse(
+            { ok: false, configured: true, errorCode: info.code, error: info.message, errors, routes: [] },
+            info.status,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
         const routes = normalizeRouteList(data.cityRoutes, data.interRoutes);
         const payload = {
           ok: true,
@@ -694,15 +738,22 @@ export default {
           errors,
           fetchedAt: formatTaipeiTime()
         };
-        cachedRoutes = payload;
-        cachedRoutesExpMs = now + ROUTES_CACHE_TTL_MS;
+        if (errors.length === 0 && routes.length > 0) {
+          cachedRoutes = payload;
+          cachedRoutesExpMs = now + ROUTES_CACHE_TTL_MS;
+        }
         return jsonResponse(
           { ...payload, cached: false },
           200,
-          { 'Cache-Control': 'public, max-age=3600, s-maxage=21600' }
+          errors.length === 0 ? { 'Cache-Control': 'public, max-age=3600, s-maxage=21600' } : { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse({ ok: false, configured: true, error: err.message }, 502, { 'Cache-Control': 'no-store' });
+        const info = classifyTdxError(err.message);
+        return jsonResponse(
+          { ok: false, configured: true, errorCode: info.code, error: info.message },
+          info.status,
+          { 'Cache-Control': 'no-store' }
+        );
       }
     }
 
@@ -1224,11 +1275,20 @@ export default {
           );
         }
         try {
+          const singleEndpoints = buildSingleRouteLiveEndpoints(typeParam, routeName);
           const { data, errors } = await fetchEndpoints(
             envClientId,
             envClientSecret,
-            buildSingleRouteLiveEndpoints(typeParam, routeName)
+            singleEndpoints
           );
+          if (errors.length >= singleEndpoints.length) {
+            const info = classifyTdxError(errors);
+            return jsonResponse(
+              { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: `${ebusErr.message} / fallback: ${info.message}`, errors },
+              info.status,
+              { 'Cache-Control': 'no-store' }
+            );
+          }
           const payload = {
             ok: true,
             configured: true,
@@ -1240,17 +1300,26 @@ export default {
             errors,
             fetchedAt: formatTaipeiTime()
           };
-          cachedEbusLive.set(cacheKey, { payload, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
-          cachedRouteLive.set(tdxRouteCacheKey, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
-          putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
-          putEdgeCachedJson(tdxEdgeUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          if (errors.length === 0) {
+            cachedEbusLive.set(cacheKey, { payload, expMs: now + EBUS_LIVE_CACHE_TTL_MS });
+            cachedRouteLive.set(tdxRouteCacheKey, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+            putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+            putEdgeCachedJson(tdxEdgeUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          }
           return jsonResponse(
             { ...payload, cached: false },
             200,
-            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+            errors.length === 0
+              ? { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+              : { 'Cache-Control': 'no-store' }
           );
         } catch (tdxErr) {
-          return jsonResponse({ ok: false, configured: true, error: `${ebusErr.message} / fallback: ${tdxErr.message}` }, 502);
+          const info = classifyTdxError(tdxErr.message);
+          return jsonResponse(
+            { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: `${ebusErr.message} / fallback: ${info.message}` },
+            info.status,
+            { 'Cache-Control': 'no-store' }
+          );
         }
       }
     }
@@ -1314,24 +1383,27 @@ export default {
           const built = buildCompactStationList(data.cityStations, data.interStations);
           if (built.length > 0) {
             stationPool = built;
-            const expMs = now + STATIONS_KV_TTL_MS;
-            cachedCountyStations = built;
-            cachedCountyStationsExpMs = now + STATIONS_MEM_TTL_MS;
-            if (kv && typeof kv.put === 'function') {
-              const saveTask = kv
-                .put(
-                  STATIONS_KV_KEY,
-                  JSON.stringify({ updatedAt: now, expMs, count: built.length, stations: built }),
-                  { expirationTtl: STATIONS_KV_TTL_SEC }
-                )
-                .catch(() => {});
-              if (ctx && typeof ctx.waitUntil === 'function') {
-                ctx.waitUntil(saveTask);
-              } else {
-                await saveTask;
+            // 僅在市區＋公路客運站位皆無錯誤時才寫入 7 天共用 KV 與 6 小時記憶體快取，避免殘缺清單被長期鎖死
+            if (errors.length === 0) {
+              const expMs = now + STATIONS_KV_TTL_MS;
+              cachedCountyStations = built;
+              cachedCountyStationsExpMs = now + STATIONS_MEM_TTL_MS;
+              if (kv && typeof kv.put === 'function') {
+                const saveTask = kv
+                  .put(
+                    STATIONS_KV_KEY,
+                    JSON.stringify({ updatedAt: now, expMs, count: built.length, stations: built }),
+                    { expirationTtl: STATIONS_KV_TTL_SEC }
+                  )
+                  .catch(() => {});
+                if (ctx && typeof ctx.waitUntil === 'function') {
+                  ctx.waitUntil(saveTask);
+                } else {
+                  await saveTask;
+                }
               }
             }
-            poolSource = 'tdx';
+            poolSource = errors.length === 0 ? 'tdx' : 'tdx-partial';
           }
         } catch (err) {
           errors.push(err.message);
@@ -1339,21 +1411,21 @@ export default {
       }
 
       if (!stationPool && errors.length > 0) {
-        const joinedErr = errors.join(' | ');
-        const isAuthError = /unauthorized_client|Invalid client credentials|Token 驗證失敗|HTTP 401/i.test(joinedErr);
+        const info = classifyTdxError(errors);
         return jsonResponse(
           {
             ok: false,
             source: 'tdx-error',
+            errorCode: info.code,
             configured: hasEnvKeys,
             radius,
             stations: [],
-            error: isAuthError ? 'TDX 金鑰驗證失敗，請檢查 Cloudflare Secrets 設定' : joinedErr,
+            error: info.message,
             errors,
             fetchedAt: formatTaipeiTime(),
             cached: false
           },
-          isAuthError ? 401 : 502,
+          info.status,
           { 'Cache-Control': 'no-store' }
         );
       }
@@ -1401,16 +1473,17 @@ export default {
         {
           ok: true,
           source: poolSource,
+          partial: poolSource === 'tdx-partial',
           configured: hasEnvKeys,
           radius,
           totalIndexedStations: stationPool.length,
           stations,
           errors,
           fetchedAt: formatTaipeiTime(),
-          cached: poolSource !== 'tdx'
+          cached: poolSource === 'mem-cache' || poolSource === 'kv-cache'
         },
         200,
-        { 'Cache-Control': 'public, max-age=45, s-maxage=45' }
+        poolSource === 'tdx-partial' ? { 'Cache-Control': 'no-store' } : { 'Cache-Control': 'public, max-age=45, s-maxage=45' }
       );
     }
 
@@ -1453,11 +1526,20 @@ export default {
           );
         }
         try {
+          const singleEndpoints = buildSingleRouteLiveEndpoints(typeParam, routeParam);
           const { data, errors } = await fetchEndpoints(
             envClientId,
             envClientSecret,
-            buildSingleRouteLiveEndpoints(typeParam, routeParam)
+            singleEndpoints
           );
+          if (errors.length >= singleEndpoints.length) {
+            const info = classifyTdxError(errors);
+            return jsonResponse(
+              { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: info.message, errors, route: routeParam, type: typeParam },
+              info.status,
+              { 'Cache-Control': 'no-store' }
+            );
+          }
           const payload = {
             ok: true,
             configured: true,
@@ -1468,15 +1550,24 @@ export default {
             errors,
             fetchedAt: formatTaipeiTime()
           };
-          cachedRouteLive.set(key, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
-          putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          if (errors.length === 0) {
+            cachedRouteLive.set(key, { payload, expMs: now + SINGLE_ROUTE_LIVE_TTL_MS });
+            putEdgeCachedJson(edgeCacheUrl, payload, SINGLE_ROUTE_LIVE_TTL_SEC, ctx);
+          }
           return jsonResponse(
             { ...payload, cached: false },
             200,
-            { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+            errors.length === 0
+              ? { 'Cache-Control': `public, max-age=${SINGLE_ROUTE_LIVE_TTL_SEC}, s-maxage=${SINGLE_ROUTE_LIVE_TTL_SEC}` }
+              : { 'Cache-Control': 'no-store' }
           );
         } catch (err) {
-          return jsonResponse({ ok: false, configured: true, error: err.message }, 502, { 'Cache-Control': 'no-store' });
+          const info = classifyTdxError(err.message);
+          return jsonResponse(
+            { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: info.message },
+            info.status,
+            { 'Cache-Control': 'no-store' }
+          );
         }
       }
 
@@ -1489,11 +1580,20 @@ export default {
       }
 
       try {
+        const allEndpoints = buildAllLiveEndpoints();
         const { data, errors } = await fetchEndpoints(
           envClientId,
           envClientSecret,
-          buildAllLiveEndpoints()
+          allEndpoints
         );
+        if (errors.length >= allEndpoints.length) {
+          const info = classifyTdxError(errors);
+          return jsonResponse(
+            { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: info.message, errors },
+            info.status,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
         const payload = {
           ok: true,
           configured: true,
@@ -1502,18 +1602,21 @@ export default {
           errors,
           fetchedAt: formatTaipeiTime()
         };
-        cachedLiveAll = payload;
-        cachedLiveAllExpMs = now + LIVE_CACHE_TTL_MS;
+        if (errors.length === 0) {
+          cachedLiveAll = payload;
+          cachedLiveAllExpMs = now + LIVE_CACHE_TTL_MS;
+        }
 
         return jsonResponse(
           { ...payload, cached: false },
           200,
-          { 'Cache-Control': 'public, max-age=15, s-maxage=20' }
+          errors.length === 0 ? { 'Cache-Control': 'public, max-age=15, s-maxage=20' } : { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
+        const info = classifyTdxError(err.message);
         return jsonResponse(
-          { ok: false, configured: true, error: err.message || 'TDX 連線失敗' },
-          502,
+          { ok: false, configured: true, source: 'tdx-error', errorCode: info.code, error: info.message },
+          info.status,
           { 'Cache-Control': 'no-store' }
         );
       }

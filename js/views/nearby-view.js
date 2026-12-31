@@ -429,7 +429,15 @@ window.NearbyView = (() => {
                   const isValidCrowd = window.BusSimulator.canShowCrowdingForEta
                     ? window.BusSimulator.canShowCrowdingForEta(eta, false)
                     : false;
-                  const crowd = isValidCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+                  const crowd = isValidCrowd
+                    ? (window.BusSimulator.getEffectiveBusCrowd
+                        ? window.BusSimulator.getEffectiveBusCrowd(eta.bus, p.route)
+                        : window.BusSimulator.getCrowdingInfo(eta.bus.occupancy))
+                    : null;
+                  const crowdSrcShort =
+                    crowd && window.BusSimulator.getCrowdSourceShort
+                      ? window.BusSimulator.getCrowdSourceShort(crowd.source || eta.bus.crowdingSource, crowd.reportAt ?? eta.bus.reportAt)
+                      : '';
                   return `
                     <div class="passing-bus-row" data-jump-route="${p.route.id}" data-jump-dir="${p.dir}">
                       <div class="passing-left">
@@ -439,7 +447,7 @@ window.NearbyView = (() => {
                           <div class="passing-sub">
                             ${
                               crowd
-                                ? `<span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${crowd.label}</span>`
+                                ? `<span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel} · ${crowdSrcShort}</span>`
                                 : `<span>${p.route.categoryLabel || ''}</span>`
                             }
                             ${crowd && eta?.bus ? `<span class="plate-tag">${eta.bus.plate}</span>` : ''}

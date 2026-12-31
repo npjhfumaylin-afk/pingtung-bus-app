@@ -88,7 +88,15 @@ window.FavoritesView = (() => {
         const canShow = window.BusSimulator.canShowCrowdingForEta
           ? window.BusSimulator.canShowCrowdingForEta(eta, false)
           : false;
-        const crowd = canShow ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const crowd = canShow
+          ? (window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(eta.bus, route)
+              : window.BusSimulator.getCrowdingInfo(eta.bus.occupancy))
+          : null;
+        const crowdSrcShort =
+          crowd && window.BusSimulator.getCrowdSourceShort
+            ? window.BusSimulator.getCrowdSourceShort(crowd.source || eta.bus.crowdingSource, crowd.reportAt ?? eta.bus.reportAt)
+            : '';
 
         return `
           <div class="fav-item-row" data-jump-route="${route.id}" data-jump-dir="${item.dir}">
@@ -97,7 +105,7 @@ window.FavoritesView = (() => {
               <div>
                 <div class="fav-title">${stop.name}</div>
                 <div class="fav-sub">往 ${route.directions[item.dir].destination} ${
-          crowd ? `• <span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel}</span>` : ''
+          crowd ? `• <span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${crowd.shortLabel}${crowdSrcShort ? ` · ${crowdSrcShort}` : ''}</span>` : ''
         }</div>
               </div>
             </div>
@@ -125,8 +133,14 @@ window.FavoritesView = (() => {
         const activeBuses = window.BusSimulator.state.buses.filter((b) => b.routeId === rid);
         const sampleBus = activeBuses[0];
         const crowd = sampleBus && sampleBus.plate && sampleBus.isFreshOperating !== false
-          ? window.BusSimulator.getCrowdingInfo(sampleBus.occupancy)
+          ? (window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(sampleBus, route)
+              : window.BusSimulator.getCrowdingInfo(sampleBus.occupancy))
           : null;
+        const sampleSrcShort =
+          crowd && window.BusSimulator.getCrowdSourceShort
+            ? window.BusSimulator.getCrowdSourceShort(crowd.source || sampleBus.crowdingSource, crowd.reportAt ?? sampleBus.reportAt)
+            : '';
 
         return `
           <div class="fav-item-row" data-jump-route="${route.id}" data-jump-dir="outbound">
@@ -136,7 +150,7 @@ window.FavoritesView = (() => {
                 <div class="fav-title">${route.name}</div>
                 <div class="fav-sub">${
                   activeBuses.length > 0
-                    ? `${activeBuses.length} 台車行駛中 ${crowd ? `• ${crowd.icon} ${crowd.shortLabel}` : ''}`
+                    ? `${activeBuses.length} 台車行駛中 ${crowd ? `• ${crowd.icon} ${crowd.shortLabel}${sampleSrcShort ? ` · ${sampleSrcShort}` : ''}` : ''}`
                     : '點擊查看即時動態'
                 }</div>
               </div>

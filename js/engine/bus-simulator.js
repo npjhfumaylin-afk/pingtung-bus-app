@@ -22,6 +22,7 @@ window.BusSimulator = (() => {
     routeLiveError: {},
     routeLiveFetchedAt: {},
     crowdReports: [],
+    sharedCrowdReports: [], // 來自 /api/crowd-reports 的全體乘客共用回報（供跨分頁即時覆蓋擁擠度）
     listeners: new Set(),
     tdxTimer: null,
     tdxConfig: {
@@ -178,7 +179,7 @@ window.BusSimulator = (() => {
     if (state.dataMode === 'tdx' && !state.tdxConfig.enabled) return [];
     const realBuses = state.buses.filter((b) => b.routeId === routeId && b.dir === dir);
 
-    if (state.dataMode !== 'tdx') return realBuses;
+    if (state.dataMode !== 'tdx') return realBuses.map((b) => applyEffectiveCrowd(b, route));
 
     const allEnded = isDirectionAllLastBusLeft(route, dir);
     const freshBuses = realBuses.filter((b) => {
@@ -197,7 +198,7 @@ window.BusSimulator = (() => {
         return false;
       }
       return true;
-    });
+    }).map((b) => applyEffectiveCrowd(b, route));
     const stopIds = route.directions[dir]?.stops || [];
     const usedPlates = new Set(result.map((b) => b.plate));
 
@@ -215,10 +216,7 @@ window.BusSimulator = (() => {
 
       const synthPlate = entry.plate && !usedPlates.has(entry.plate) ? entry.plate : '進站中';
       usedPlates.add(synthPlate);
-      const estCrowd = estimateCrowdByContext(route.number, route.name);
-      const latestRep = findLatestReportForBus(route.number, synthPlate);
-      const occ = latestRep ? (latestRep.level === 'crowded' ? 42 : latestRep.level === 'moderate' ? 26 : 12) : estCrowd.occupancy;
-      const cSrc = latestRep ? 'crowd' : 'estimated';
+      const eff = resolveEffectiveCrowd(route.number, route.name, dir, synthPlate);
       result.push({
         id: `${route.id}_EST_${dir}_${idx}`,
         routeId: route.id,
@@ -231,11 +229,13 @@ window.BusSimulator = (() => {
         lat: s ? s.lat : 22.6693,
         lng: s ? s.lng : 120.4862,
         angle: 0,
-        occupancy: occ,
-        crowdingLevel: latestRep ? latestRep.level : estCrowd.level,
-        crowdingSource: cSrc,
+        occupancy: eff.occupancy,
+        crowdingLevel: eff.level,
+        crowdingSource: eff.source,
         isInferred: true,
-        reportCount: latestRep ? latestRep.count : 0,
+        reportCount: eff.reportCount,
+        reportAt: eff.reportAt,
+        viaMajority: eff.viaMajority,
         lastUpdated: state.tdxConfig.lastSyncTime || new Date().toLocaleTimeString('zh-TW', { hour12: false })
       });
     }
@@ -403,6 +403,40 @@ window.BusSimulator = (() => {
   }
 
   const CROWD_REPORTS_KEY = 'ptbus_crowd_reports_v1';
+  const CROWD_REPORT_TTL_MS = 20 * 60 * 1000; // 乘客回報優先權有效期限：20 分鐘
+  const CROWD_MAJORITY_WINDOW_MS = 10 * 60 * 1000; // 多筆衝突時，於最近 10 分鐘內採多數決；平手取最新一筆
+
+  function normalizeDirCode(dir) {
+    if (dir === 'inbound' || dir === '1' || dir === 1) return '1';
+    if (dir === 'outbound' || dir === '0' || dir === 0) return '0';
+    return '';
+  }
+
+  function normalizePlate(plate) {
+    const p = String(plate || '').trim().toUpperCase();
+    if (!p || p === '-1' || p === '進站中') return '';
+    return p;
+  }
+
+  function normalizeCrowdLevel(level) {
+    const s = String(level || '').trim();
+    if (s === 'crowded' || s === '無座擁擠') return 'crowded';
+    if (s === 'moderate' || s === '快滿座') return 'moderate';
+    if (s === 'comfortable' || s === '有空位') return 'comfortable';
+    return '';
+  }
+
+  function getBusTripKey(routeNumber, dir, plate) {
+    return `${String(routeNumber || '').trim()}|${normalizeDirCode(dir)}|${normalizePlate(plate)}`;
+  }
+
+  function formatRelativeAge(timestampMs, nowMs = Date.now()) {
+    const ts = Number(timestampMs);
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    const diffMins = Math.floor(Math.max(0, nowMs - ts) / 60000);
+    if (diffMins < 1) return '剛剛';
+    return `${diffMins} 分鐘前`;
+  }
 
   function loadCrowdReports() {
     try {
@@ -423,12 +457,187 @@ window.BusSimulator = (() => {
     }
   }
 
-  function findLatestReportForBus(routeNumber, plate) {
-    const matches = (state.crowdReports || []).filter(
-      (r) => String(r.plate) === String(plate) && String(r.routeNumber) === String(routeNumber)
-    );
+  function setSharedCrowdReports(reports) {
+    state.sharedCrowdReports = Array.isArray(reports) ? reports : [];
+    notify();
+  }
+
+  function getMergedNormalizedReports() {
+    const seenIds = new Set();
+    const out = [];
+    const pushOne = (r) => {
+      if (!r || typeof r !== 'object') return;
+      const id = r.id ? String(r.id) : '';
+      if (id && seenIds.has(id)) return;
+      const level = normalizeCrowdLevel(r.level);
+      const createdAt = Number(r.createdAt);
+      const plate = normalizePlate(r.plateNumb ?? r.plate);
+      const routeNum = String(r.subRouteId || r.routeName || r.routeNumber || r.routeId || '').trim();
+      if (!level || !plate || !routeNum || !Number.isFinite(createdAt) || createdAt <= 0) return;
+      if (id) seenIds.add(id);
+      out.push({
+        id,
+        routeNumber: routeNum,
+        routeId: String(r.routeId || '').trim(),
+        routeName: String(r.routeName || r.routeNumber || '').trim(),
+        dir: normalizeDirCode(r.direction ?? r.dir),
+        plate,
+        level,
+        note: String(r.note || ''),
+        createdAt,
+        expiresAt: Number.isFinite(Number(r.expiresAt)) ? Number(r.expiresAt) : createdAt + CROWD_REPORT_TTL_MS
+      });
+    };
+    (state.sharedCrowdReports || []).forEach(pushOne);
+    (state.crowdReports || []).forEach(pushOne);
+    return out;
+  }
+
+  /**
+   * 查詢同一班車（route + direction + plateNumb）於 20 分鐘內的有效乘客回報。
+   * 多筆衝突處理：若最近 10 分鐘內有 >= 2 筆，採多數決；平手則以最新一筆為準。
+   */
+  function findLatestReportForBus(routeNumber, dir, plate, nowMs = Date.now()) {
+    const targetRoute = String(routeNumber || '').trim();
+    const targetDir = normalizeDirCode(dir);
+    const targetPlate = normalizePlate(plate);
+    if (!targetRoute || !targetPlate) return null;
+
+    const matches = getMergedNormalizedReports()
+      .filter((r) => {
+        if (r.plate !== targetPlate) return false;
+        const routeOk =
+          r.routeNumber === targetRoute || r.routeName === targetRoute || r.routeId === targetRoute;
+        if (!routeOk) return false;
+        // 方向一致；若舊版無 direction 欄位才容許相容比對
+        if (r.dir && targetDir && r.dir !== targetDir) return false;
+        const ageMs = nowMs - r.createdAt;
+        if (ageMs < 0 || ageMs > CROWD_REPORT_TTL_MS) return false;
+        if (Number.isFinite(r.expiresAt) && nowMs >= r.expiresAt) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+
     if (matches.length === 0) return null;
-    return { level: matches[0].level, count: matches.length, note: matches[0].note };
+
+    const newest = matches[0];
+    let chosenLevel = newest.level;
+    let viaMajority = false;
+
+    const recent10m = matches.filter((r) => nowMs - r.createdAt <= CROWD_MAJORITY_WINDOW_MS);
+    if (recent10m.length >= 2) {
+      const counts = { comfortable: 0, moderate: 0, crowded: 0 };
+      recent10m.forEach((r) => {
+        counts[r.level] = (counts[r.level] || 0) + 1;
+      });
+      const maxVotes = Math.max(counts.comfortable, counts.moderate, counts.crowded);
+      const leaders = Object.keys(counts).filter((lv) => counts[lv] === maxVotes);
+      if (leaders.length === 1) {
+        chosenLevel = leaders[0];
+        viaMajority = true;
+      } else {
+        // 平手時以最新一筆為準
+        chosenLevel = newest.level;
+      }
+    }
+
+    const meta = levelToCrowdMeta(chosenLevel);
+    return {
+      level: chosenLevel,
+      occupancy: meta.occupancy,
+      count: matches.length,
+      latestAt: newest.createdAt,
+      note: newest.note,
+      viaMajority
+    };
+  }
+
+  function resolveEffectiveCrowd(routeNumber, routeName, dir, plate, nowMs = Date.now()) {
+    const rep = findLatestReportForBus(routeNumber, dir, plate, nowMs);
+    if (rep) {
+      return {
+        ...levelToCrowdMeta(rep.level),
+        source: 'crowd',
+        occupancy: rep.occupancy,
+        reportCount: rep.count,
+        reportAt: rep.latestAt,
+        viaMajority: rep.viaMajority
+      };
+    }
+    const est = estimateCrowdByContext(routeNumber, routeName, new Date(nowMs));
+    return {
+      ...est,
+      source: 'estimated',
+      occupancy: est.occupancy,
+      reportCount: 0,
+      reportAt: null,
+      viaMajority: false
+    };
+  }
+
+  function applyEffectiveCrowd(bus, routeOrNull = null, nowMs = Date.now()) {
+    if (!bus) return bus;
+    if (bus.crowdingSource === 'esp32') return bus;
+    const route = routeOrNull || getRouteById(bus.routeId);
+    const eff = resolveEffectiveCrowd(
+      bus.routeNumber || route?.number || '',
+      route?.name || '',
+      bus.dir,
+      bus.plate,
+      nowMs
+    );
+    return {
+      ...bus,
+      occupancy: eff.occupancy,
+      crowdingLevel: eff.level,
+      crowdingSource: eff.source,
+      reportCount: eff.reportCount,
+      reportAt: eff.reportAt,
+      viaMajority: eff.viaMajority
+    };
+  }
+
+  function getEffectiveBusCrowd(bus, routeOrNull = null, nowMs = Date.now()) {
+    if (!bus) return null;
+    if (bus.crowdingSource === 'esp32') {
+      return {
+        ...getCrowdingInfo(bus.occupancy),
+        source: 'esp32',
+        occupancy: bus.occupancy,
+        reportCount: 0,
+        reportAt: null,
+        viaMajority: false
+      };
+    }
+    const route = routeOrNull || getRouteById(bus.routeId);
+    return resolveEffectiveCrowd(
+      bus.routeNumber || route?.number || '',
+      route?.name || '',
+      bus.dir,
+      bus.plate,
+      nowMs
+    );
+  }
+
+  const sharedReportsFetchAt = new Map();
+  async function loadSharedCrowdReportsForRoute(routeId = '') {
+    if (window.location.protocol === 'file:') return;
+    const key = routeId || '__ALL__';
+    const now = Date.now();
+    if (now - (sharedReportsFetchAt.get(key) || 0) < 30_000) return;
+    sharedReportsFetchAt.set(key, now);
+    try {
+      const qs = routeId ? `?routeId=${encodeURIComponent(routeId)}` : '';
+      const res = await fetch(`/api/crowd-reports${qs}`, { method: 'GET' });
+      if (!res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (json && json.ok && Array.isArray(json.reports)) {
+        state.sharedCrowdReports = json.reports;
+        notify();
+      }
+    } catch {
+      // 靜默失敗，不影響即時到站與歷史推估顯示
+    }
   }
 
   function getTaipeiTimeParts(now = new Date()) {
@@ -547,11 +756,24 @@ window.BusSimulator = (() => {
     };
   }
 
-  function getSourceBadge(source, reportCount) {
+  function getSourceBadge(source, reportCount, reportAt, nowMs = Date.now()) {
     const ic = (name) => (window.Icons ? `${window.Icons.svg(name)} ` : '');
     if (source === 'esp32') return `${ic('radio')}ESP32 無線感測`;
-    if (source === 'crowd') return `${ic('hand')}乘客回報 (${reportCount || 1} 筆)`;
-    return `${ic('bar-chart')}依時段與路線推估`;
+    if (source === 'crowd') {
+      const age = formatRelativeAge(reportAt, nowMs);
+      const countSuffix = reportCount > 1 ? ` (${reportCount}筆)` : '';
+      return `${ic('hand')}乘客回報${age ? ` · ${age}` : ''}${countSuffix}`;
+    }
+    return `${ic('bar-chart')}歷史推估`;
+  }
+
+  function getCrowdSourceShort(source, reportAt, nowMs = Date.now()) {
+    if (source === 'esp32') return 'ESP32 感測';
+    if (source === 'crowd') {
+      const age = formatRelativeAge(reportAt, nowMs);
+      return age ? `乘客回報 · ${age}` : '乘客回報';
+    }
+    return '歷史推估';
   }
 
   /**
@@ -845,34 +1067,47 @@ window.BusSimulator = (() => {
   function submitCrowdReport(busId, level, note = '') {
     const bus =
       state.buses.find((b) => b.id === busId) ||
+      state.tdxBuses.find((b) => b.id === busId) ||
       state.demoBuses.find((b) => b.id === busId);
     if (!bus) return false;
     const route = getRouteById(bus.routeId);
     const mapOccupancy = { comfortable: 12, moderate: 26, crowded: 42 };
     const nextOcc = mapOccupancy[level] ?? 24;
-
-    [state.buses, state.demoBuses, state.timetableBuses].forEach((pool) => {
-      const target = pool.find((b) => b.id === busId);
-      if (target) {
-        target.occupancy = nextOcc;
-        target.crowdingSource = 'crowd';
-        target.reportCount = (target.reportCount || 0) + 1;
-        target.lastUpdated = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-      }
-    });
-
+    const now = Date.now();
+    const dirCode = normalizeDirCode(bus.dir);
     const dirLabel = route ? route.directions[bus.dir].label : bus.dir;
+
     state.crowdReports.unshift({
-      id: `rep_${Date.now()}`,
+      id: `rep_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      routeId: String(bus.routeId || ''),
+      subRouteId: String(route?.subRouteId || bus.routeNumber || ''),
       routeNumber: bus.routeNumber,
+      dir: dirCode,
+      direction: dirCode,
       plate: bus.plate,
       dirLabel,
       level,
       note: note.trim() || `乘客即時回報：${getCrowdingInfo(nextOcc).label}`,
+      createdAt: now,
+      expiresAt: now + CROWD_REPORT_TTL_MS,
       time: '剛剛'
     });
-    if (state.crowdReports.length > 15) state.crowdReports.pop();
+    if (state.crowdReports.length > 30) state.crowdReports.length = 30;
     saveCrowdReports(state.crowdReports);
+
+    const eff = resolveEffectiveCrowd(bus.routeNumber, route?.name || '', bus.dir, bus.plate, now);
+    [state.buses, state.tdxBuses, state.demoBuses, state.timetableBuses].forEach((pool) => {
+      const target = pool.find((b) => b.id === busId);
+      if (target) {
+        target.occupancy = eff.occupancy;
+        target.crowdingLevel = eff.level;
+        target.crowdingSource = eff.source;
+        target.reportCount = eff.reportCount;
+        target.reportAt = eff.reportAt;
+        target.viaMajority = eff.viaMajority;
+        target.lastUpdated = new Date(now).toLocaleTimeString('zh-TW', { hour12: false });
+      }
+    });
 
     notify();
     return true;
@@ -1130,10 +1365,7 @@ window.BusSimulator = (() => {
           ? Math.min(stopIds.length - 1.01, baseIdx + 0.5)
           : baseIdx;
 
-      const estCrowd = estimateCrowdByContext(route.number, route.name);
-      const latestRep = findLatestReportForBus(route.number, b.PlateNumb);
-      const occ = latestRep ? (latestRep.level === 'crowded' ? 42 : latestRep.level === 'moderate' ? 26 : 12) : estCrowd.occupancy;
-      const cSrc = latestRep ? 'crowd' : 'estimated';
+      const eff = resolveEffectiveCrowd(route.number, route.name, dir, b.PlateNumb);
 
       nextTdxBuses.push({
         id: `${route.id}_${b.PlateNumb}`,
@@ -1150,10 +1382,12 @@ window.BusSimulator = (() => {
         lat: b.BusPosition.PositionLat,
         lng: b.BusPosition.PositionLon,
         angle: b.Azimuth || 0,
-        occupancy: occ,
-        crowdingLevel: latestRep ? latestRep.level : estCrowd.level,
-        crowdingSource: cSrc,
-        reportCount: latestRep ? latestRep.count : 0,
+        occupancy: eff.occupancy,
+        crowdingLevel: eff.level,
+        crowdingSource: eff.source,
+        reportCount: eff.reportCount,
+        reportAt: eff.reportAt,
+        viaMajority: eff.viaMajority,
         lastUpdated: json.fetchedAt || new Date().toLocaleTimeString('zh-TW', { hour12: false })
       });
     });
@@ -1583,9 +1817,19 @@ window.BusSimulator = (() => {
     getRouteById,
     getStopOffsetMinutes,
     getCrowdingInfo,
+    getEffectiveBusCrowd,
+    resolveEffectiveCrowd,
+    findLatestReportForBus,
+    getBusTripKey,
+    getCrowdSourceShort,
+    setSharedCrowdReports,
+    loadSharedCrowdReportsForRoute,
+    formatRelativeAge,
     estimateCrowdByContext,
     canShowCrowdingForEta,
     getSourceBadge,
+    CROWD_REPORT_TTL_MS,
+    CROWD_MAJORITY_WINDOW_MS,
     getStopEta,
     getDisplayBuses,
     submitCrowdReport,

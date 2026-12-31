@@ -107,6 +107,9 @@ window.CrowdingLabView = (() => {
       localState.sharedReports = Array.isArray(json.reports) ? json.reports : [];
       localState.sharedStatus = 'ok';
       localState.sharedError = '';
+      if (window.BusSimulator.setSharedCrowdReports) {
+        window.BusSimulator.setSharedCrowdReports(localState.sharedReports);
+      }
       updateReportsFeedDom(container);
       checkAndNotifyArrivedReports(container);
     } catch (err) {
@@ -170,6 +173,9 @@ window.CrowdingLabView = (() => {
               ? { ...item, terminalArrivedAt: j.terminalArrivedAt || Date.now(), expiresAt: j.expiresAt || Date.now() + 600000 }
               : item
           );
+          if (window.BusSimulator.setSharedCrowdReports) {
+            window.BusSimulator.setSharedCrowdReports(localState.sharedReports);
+          }
           updateReportsFeedDom(container);
         })
         .catch(() => {
@@ -327,15 +333,17 @@ window.CrowdingLabView = (() => {
     }
     return visibleBuses
       .map((b) => {
-        const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
-        const src = window.BusSimulator.getSourceBadge(b.crowdingSource, b.reportCount);
+        const c = window.BusSimulator.getEffectiveBusCrowd
+          ? window.BusSimulator.getEffectiveBusCrowd(b)
+          : window.BusSimulator.getCrowdingInfo(b.occupancy);
+        const src = window.BusSimulator.getSourceBadge(c.source || b.crowdingSource, c.reportCount ?? b.reportCount, c.reportAt ?? b.reportAt);
         return `
           <div class="bus-mini-status ${c.colorClass}" data-jump-route="${b.routeId}" data-jump-dir="${b.dir}">
             <div class="bms-top">
               <span class="bms-route">${b.routeNumber} 路</span>
               <span class="bms-plate">${b.plate}</span>
             </div>
-            <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${b.crowdingSource === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
+            <div class="bms-mid">${c.icon} <strong>${c.shortLabel}</strong>${c.source === 'esp32' ? ` (~${b.occupancy}人)` : ''}</div>
             <div class="bms-src">${src}</div>
           </div>
         `;
@@ -445,9 +453,14 @@ window.CrowdingLabView = (() => {
                       .map((b) => {
                         const r = window.BusSimulator.getRouteById(b.routeId);
                         const dirLabel = r?.directions[b.dir]?.label || b.dir;
-                        const c = window.BusSimulator.getCrowdingInfo(b.occupancy);
+                        const c = window.BusSimulator.getEffectiveBusCrowd
+                          ? window.BusSimulator.getEffectiveBusCrowd(b, r)
+                          : window.BusSimulator.getCrowdingInfo(b.occupancy);
+                        const srcShort = window.BusSimulator.getCrowdSourceShort
+                          ? window.BusSimulator.getCrowdSourceShort(c.source, c.reportAt)
+                          : '';
                         return `<option value="${b.id}" ${selectedBus && b.id === selectedBus.id ? 'selected' : ''}>
-                          ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}
+                          ${b.routeNumber} 路 (${b.plate}) ${dirLabel} — 目前 ${c.shortLabel}${srcShort ? `（${srcShort}）` : ''}
                         </option>`;
                       })
                       .join('')
@@ -777,6 +790,9 @@ window.CrowdingLabView = (() => {
             if (noteInputEl) noteInputEl.value = '';
             if (json.report) {
               localState.sharedReports = [json.report, ...localState.sharedReports];
+              if (window.BusSimulator.setSharedCrowdReports) {
+                window.BusSimulator.setSharedCrowdReports(localState.sharedReports);
+              }
             }
             localState.sharedStatus = 'ok';
             window.AppStore.showToast('感謝回報！已即時分享給其他乘客');

@@ -203,7 +203,15 @@ window.PlannerView = (() => {
         const canCrowd = window.BusSimulator.canShowCrowdingForEta
           ? window.BusSimulator.canShowCrowdingForEta(eta, false)
           : false;
-        const crowd = canCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const crowd = canCrowd
+          ? (window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(eta.bus, seg.route)
+              : window.BusSimulator.getCrowdingInfo(eta.bus.occupancy))
+          : null;
+        const crowdSrcShort =
+          crowd && window.BusSimulator.getCrowdSourceShort
+            ? window.BusSimulator.getCrowdSourceShort(crowd.source || eta.bus.crowdingSource, crowd.reportAt ?? eta.bus.reportAt)
+            : '';
         const plateText = canCrowd && eta?.bus?.plate ? eta.bus.plate : '';
 
         return `
@@ -217,6 +225,7 @@ window.PlannerView = (() => {
                 crowd
                   ? `<div class="planner-eta-seg-meta">
                       <span class="crowd-mini ${crowd.colorClass}">${crowd.icon} ${escapeAttr(crowd.shortLabel)}</span>
+                      ${crowdSrcShort ? `<span class="plate-tag">${escapeAttr(crowdSrcShort)}</span>` : ''}
                       ${plateText ? `<span class="plate-tag">${escapeAttr(plateText)}</span>` : ''}
                     </div>`
                   : ''

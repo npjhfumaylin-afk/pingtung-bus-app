@@ -232,8 +232,10 @@ window.AppStore = (() => {
     if (!bus) return;
     state.modalBusId = busId;
     const route = window.BusSimulator.getRouteById(bus.routeId);
-    const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
-    const src = window.BusSimulator.getSourceBadge(bus.crowdingSource, bus.reportCount);
+    const crowd = window.BusSimulator.getEffectiveBusCrowd
+      ? window.BusSimulator.getEffectiveBusCrowd(bus, route)
+      : window.BusSimulator.getCrowdingInfo(bus.occupancy);
+    const src = window.BusSimulator.getSourceBadge(crowd.source || bus.crowdingSource, crowd.reportCount ?? bus.reportCount, crowd.reportAt ?? bus.reportAt);
 
     const modal = document.getElementById('reportModal');
     const body = document.getElementById('reportModalBody');
@@ -243,7 +245,7 @@ window.AppStore = (() => {
         <div>
           <div class="mbs-title">${bus.plate} ｜ ${route.directions[bus.dir].label}</div>
           <div class="mbs-sub">目前狀態：<span class="crowd-pill ${crowd.colorClass}">${crowd.icon} ${crowd.label}</span></div>
-          <div class="mbs-src">資料來源：${src}（更新於 ${bus.lastUpdated}）</div>
+          <div class="mbs-src">資料來源：${src}${crowd.source === 'crowd' ? '' : `（更新於 ${bus.lastUpdated}）`}</div>
         </div>
       </div>
 

@@ -296,6 +296,9 @@ window.RouteView = (() => {
     const dirObj = route.directions[localState.selectedDir];
     const isFav = window.AppStore.isRouteFavorite(route.id);
     const dirBuses = window.BusSimulator.getDisplayBuses(route.id, localState.selectedDir);
+    if (window.BusSimulator.loadSharedCrowdReportsForRoute) {
+      window.BusSimulator.loadSharedCrowdReportsForRoute(route.id);
+    }
 
     const returnLabels = {
       home: '◀ 返回首頁',
@@ -410,8 +413,10 @@ window.RouteView = (() => {
       <div class="bus-chips-scroll">
         ${dirBuses
           .map((bus) => {
-            const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
-            const src = window.BusSimulator.getSourceBadge(bus.crowdingSource, bus.reportCount);
+            const crowd = window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(bus)
+              : window.BusSimulator.getCrowdingInfo(bus.occupancy);
+            const src = window.BusSimulator.getSourceBadge(crowd.source || bus.crowdingSource, crowd.reportCount ?? bus.reportCount, crowd.reportAt ?? bus.reportAt);
             const stopIdx = Math.floor(bus.progress);
             const route = window.BusSimulator.getRouteById(bus.routeId);
             const curStopName = stops[route.directions[bus.dir].stops[stopIdx]]?.name || '';
@@ -439,7 +444,12 @@ window.RouteView = (() => {
 
     const busMarkersHtml = dirBuses
       .map((bus) => {
-        const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
+        const crowd = window.BusSimulator.getEffectiveBusCrowd
+          ? window.BusSimulator.getEffectiveBusCrowd(bus, route)
+          : window.BusSimulator.getCrowdingInfo(bus.occupancy);
+        const srcShort = window.BusSimulator.getCrowdSourceShort
+          ? window.BusSimulator.getCrowdSourceShort(crowd.source || bus.crowdingSource, crowd.reportAt ?? bus.reportAt)
+          : '';
         const topPx = 24 + bus.progress * ROW_HEIGHT;
         const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
         return `
@@ -448,12 +458,12 @@ window.RouteView = (() => {
             data-crowd="${crowd.level}"
             data-bus-id="${bus.id}"
             style="top: ${pctFromTop}px;"
-            title="點擊回報 ${escapeHtml(bus.plate)} 擁擠度"
+            title="點擊回報 ${escapeHtml(bus.plate)} 擁擠度${srcShort ? `（${escapeHtml(srcShort)}）` : ''}"
           >
             <div class="moving-bus-icon">${window.Icons.svg('bus')}</div>
             <div class="moving-bus-bubble">
               <span class="mb-plate">${escapeHtml(bus.plate)}</span>
-              <span class="mb-crowd">${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
+              <span class="mb-crowd">${crowd.icon} ${escapeHtml(crowd.shortLabel)}${crowd.source === 'esp32' ? ` (~${bus.occupancy}人)` : ''}</span>
             </div>
           </div>
         `;
@@ -477,7 +487,15 @@ window.RouteView = (() => {
           (window.BusSimulator.canShowCrowdingForEta
             ? window.BusSimulator.canShowCrowdingForEta(eta, isLast)
             : false);
-        const busCrowd = isValidEtaForCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+        const busCrowd = isValidEtaForCrowd
+          ? (window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(eta.bus, route)
+              : window.BusSimulator.getCrowdingInfo(eta.bus.occupancy))
+          : null;
+        const busCrowdSrc =
+          busCrowd && window.BusSimulator.getCrowdSourceShort
+            ? window.BusSimulator.getCrowdSourceShort(busCrowd.source || eta.bus.crowdingSource, busCrowd.reportAt ?? eta.bus.reportAt)
+            : '';
 
         return `
           <div class="timeline-stop-row" style="height: ${ROW_HEIGHT}px;" data-stop-idx="${idx}">
@@ -493,7 +511,7 @@ window.RouteView = (() => {
                   <div class="tl-stop-sub">
                     ${
                       busCrowd
-                        ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.label}</span>`
+                        ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.shortLabel}${busCrowdSrc ? ` · ${busCrowdSrc}` : ''}</span>`
                         : `<span>${stop.area}</span>`
                     }
                     ${
@@ -1218,14 +1236,16 @@ window.RouteView = (() => {
         if (existingIds === nextIds && existingEls.length > 0) {
           dirBuses.forEach((bus, i) => {
             const el = existingEls[i];
-            const crowd = window.BusSimulator.getCrowdingInfo(bus.occupancy);
+            const crowd = window.BusSimulator.getEffectiveBusCrowd
+              ? window.BusSimulator.getEffectiveBusCrowd(bus, route)
+              : window.BusSimulator.getCrowdingInfo(bus.occupancy);
             const topPx = 24 + bus.progress * ROW_HEIGHT;
             const pctFromTop = Math.min(Math.max(topPx, 10), totalHeight - 36);
             el.className = 'timeline-moving-bus';
             el.setAttribute('data-crowd', crowd.level);
             el.style.top = `${pctFromTop}px`;
             const crowdSpan = el.querySelector('.mb-crowd');
-            if (crowdSpan) crowdSpan.innerHTML = `${crowd.icon} ${escapeHtml(crowd.shortLabel)}${bus.crowdingSource === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
+            if (crowdSpan) crowdSpan.innerHTML = `${crowd.icon} ${escapeHtml(crowd.shortLabel)}${crowd.source === 'esp32' ? ` (~${bus.occupancy}人)` : ''}`;
           });
         } else {
           busesLayer.innerHTML = dirBuses
@@ -1267,12 +1287,20 @@ window.RouteView = (() => {
             (window.BusSimulator.canShowCrowdingForEta
               ? window.BusSimulator.canShowCrowdingForEta(eta, false)
               : false);
-          const busCrowd = isValidCrowd ? window.BusSimulator.getCrowdingInfo(eta.bus.occupancy) : null;
+          const busCrowd = isValidCrowd
+            ? (window.BusSimulator.getEffectiveBusCrowd
+                ? window.BusSimulator.getEffectiveBusCrowd(eta.bus, route)
+                : window.BusSimulator.getCrowdingInfo(eta.bus.occupancy))
+            : null;
+          const busCrowdSrc =
+            busCrowd && window.BusSimulator.getCrowdSourceShort
+              ? window.BusSimulator.getCrowdSourceShort(busCrowd.source || eta.bus.crowdingSource, busCrowd.reportAt ?? eta.bus.reportAt)
+              : '';
           const stopObj = stops[sid];
           subEl.innerHTML = `
             ${
               busCrowd
-                ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.label}</span>`
+                ? `<span class="crowd-mini ${busCrowd.colorClass}">${busCrowd.icon} 來車${busCrowd.shortLabel}${busCrowdSrc ? ` · ${busCrowdSrc}` : ''}</span>`
                 : `<span>${stopObj ? stopObj.area : ''}</span>`
             }
             ${
